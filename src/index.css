@@ -1,0 +1,309 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    font-size: 16px;
+  }
+
+  @media (max-width: 920px), (max-height: 540px) {
+    html {
+      font-size: 12px;
+    }
+  }
+
+  @media (max-width: 480px), (max-height: 410px) {
+    html {
+      font-size: 10.5px;
+    }
+  }
+
+  html, body, #root {
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+    background-color: #070b12;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.font-display {
+  font-family: 'Barlow Condensed', system-ui, sans-serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom sleek command scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0a0e14;
+}
+::-webkit-scrollbar-thumb {
+  background: #3d4858;
+  border: 1px solid #1b222c;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #c8a557;
+}
+
+/* HOI4 / Millennium Dawn Tactical Command Chrome */
+.hoi-panel {
+  background: linear-gradient(180deg, #161c25 0%, #10151d 100%);
+  border: 1px solid #354152;
+  box-shadow:
+    inset 0 1px 0 rgba(214, 184, 114, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.65),
+    0 12px 32px rgba(0, 0, 0, 0.72);
+}
+
+.hoi-panel-brass {
+  background: linear-gradient(180deg, #181e28 0%, #0f141b 100%);
+  border: 1px solid rgba(200, 165, 87, 0.58);
+  box-shadow:
+    inset 0 1px 0 rgba(244, 212, 134, 0.28),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
+    0 14px 36px rgba(0, 0, 0, 0.78);
+}
+
+.hoi-header {
+  background: linear-gradient(180deg, #212a36 0%, #141a23 100%);
+  border-bottom: 1px solid rgba(200, 165, 87, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.hoi-well {
+  background: #0a0e14;
+  border: 1px solid #26303e;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.72);
+}
+
+.hoi-btn {
+  background: linear-gradient(180deg, #252f3d 0%, #171d27 100%);
+  border: 1px solid #3c4a5e;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 2px 4px rgba(0, 0, 0, 0.45);
+  transition: border-color 120ms ease, filter 120ms ease, transform 80ms ease;
+}
+
+.hoi-btn:hover:not(:disabled) {
+  border-color: rgba(200, 165, 87, 0.72);
+  filter: brightness(1.12);
+}
+
+.hoi-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.hoi-btn-brass {
+  background: linear-gradient(180deg, #a68236 0%, #75581f 100%);
+  border: 1px solid #e2be6e;
+  color: #fff8e6;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 195, 0.35),
+    0 3px 8px rgba(0, 0, 0, 0.55);
+}
+
+.hoi-btn-brass:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.hoi-btn-danger {
+  background: linear-gradient(180deg, #8b1e24 0%, #5c1116 100%);
+  border: 1px solid #dc4d55;
+  color: #ffe8ea;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 190, 190, 0.25),
+    0 3px 8px rgba(0, 0, 0, 0.55);
+}
+
+.hoi-btn-nato {
+  background: linear-gradient(180deg, #1b4f9c 0%, #113266 100%);
+  border: 1px solid #5ba0ff;
+  color: #ebf4ff;
+  box-shadow:
+    inset 0 1px 0 rgba(190, 220, 255, 0.28),
+    0 3px 8px rgba(0, 0, 0, 0.55);
+}
+
+.hoi-rivet-rule {
+  height: 1px;
+  background: linear-gradient(90deg, rgba(200, 165, 87, 0.05) 0%, rgba(200, 165, 87, 0.55) 50%, rgba(200, 165, 87, 0.05) 100%);
+}
+
+/* ============================================================================
+ * HOI4 TOTAL-CONVERSION UI THEMES:
+ *   - default ('hoi4'): Classic Iron Brass & Steel
+ *   - 'tfr' : The Fire Rises (Neon Cyber-Crimson & Electric Cyan Dark Ops)
+ *   - 'md'  : Millennium Dawn (2000s Modern Slate Blue & Tactical Amber)
+ *   - 'tno' : The New Order (CRT Cyan-Teal & Cold War Amber Terminal)
+ * ============================================================================ */
+
+/* THE FIRE RISES (TFR) */
+body[data-ui-theme="tfr"] .hoi-panel {
+  background: linear-gradient(180deg, #0b111c 0%, #05080f 100%);
+  border-color: #1f3352;
+  box-shadow:
+    inset 0 1px 0 rgba(56, 189, 248, 0.28),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.8),
+    0 12px 32px rgba(0, 0, 0, 0.85);
+}
+body[data-ui-theme="tfr"] .hoi-panel-brass {
+  background: linear-gradient(180deg, #101522 0%, #070910 100%);
+  border-color: rgba(244, 63, 94, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(251, 113, 133, 0.35),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.85),
+    0 14px 38px rgba(0, 0, 0, 0.88);
+}
+body[data-ui-theme="tfr"] .hoi-header {
+  background: linear-gradient(180deg, #171e2f 0%, #0b0f19 100%);
+  border-bottom-color: rgba(244, 63, 94, 0.6);
+}
+body[data-ui-theme="tfr"] .hoi-well {
+  background: #05080f;
+  border-color: #1e293b;
+}
+body[data-ui-theme="tfr"] .hoi-btn {
+  background: linear-gradient(180deg, #172033 0%, #0c121e 100%);
+  border-color: #2c4166;
+}
+body[data-ui-theme="tfr"] .hoi-btn:hover:not(:disabled) {
+  border-color: rgba(56, 189, 248, 0.85);
+}
+body[data-ui-theme="tfr"] .hoi-btn-brass {
+  background: linear-gradient(180deg, #be123c 0%, #881337 100%);
+  border-color: #fb7185;
+  color: #fff1f2;
+}
+body[data-ui-theme="tfr"] .hoi-rivet-rule {
+  background: linear-gradient(90deg, rgba(244, 63, 94, 0.05) 0%, rgba(56, 189, 248, 0.72) 50%, rgba(244, 63, 94, 0.05) 100%);
+}
+
+/* MILLENNIUM DAWN (MD) */
+body[data-ui-theme="md"] .hoi-panel {
+  background: linear-gradient(180deg, #152130 0%, #0d1622 100%);
+  border-color: #38506e;
+  box-shadow:
+    inset 0 1px 0 rgba(125, 211, 252, 0.24),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.65),
+    0 12px 32px rgba(0, 0, 0, 0.75);
+}
+body[data-ui-theme="md"] .hoi-panel-brass {
+  background: linear-gradient(180deg, #182738 0%, #0e1724 100%);
+  border-color: rgba(56, 189, 248, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.32),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
+    0 14px 36px rgba(0, 0, 0, 0.8);
+}
+body[data-ui-theme="md"] .hoi-header {
+  background: linear-gradient(180deg, #1e3147 0%, #121f2e 100%);
+  border-bottom-color: rgba(56, 189, 248, 0.55);
+}
+body[data-ui-theme="md"] .hoi-well {
+  background: #0a121c;
+  border-color: #29415c;
+}
+body[data-ui-theme="md"] .hoi-btn {
+  background: linear-gradient(180deg, #21344a 0%, #142233 100%);
+  border-color: #3b5b80;
+}
+body[data-ui-theme="md"] .hoi-btn:hover:not(:disabled) {
+  border-color: rgba(56, 189, 248, 0.85);
+}
+body[data-ui-theme="md"] .hoi-btn-brass {
+  background: linear-gradient(180deg, #0284c7 0%, #0369a1 100%);
+  border-color: #7dd3fc;
+  color: #f0f9ff;
+}
+body[data-ui-theme="md"] .hoi-rivet-rule {
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.05) 0%, rgba(56, 189, 248, 0.65) 50%, rgba(56, 189, 248, 0.05) 100%);
+}
+
+/* THE NEW ORDER (TNO) — Retro-Futurist Cold War CRT Teal & Amber */
+body[data-ui-theme="tno"] .hoi-panel {
+  background: linear-gradient(180deg, #07191d 0%, #030e12 100%);
+  border-color: #164e56;
+  box-shadow:
+    inset 0 1px 0 rgba(45, 212, 191, 0.25),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.82),
+    0 12px 32px rgba(0, 0, 0, 0.85);
+}
+body[data-ui-theme="tno"] .hoi-panel-brass {
+  background: linear-gradient(180deg, #081e22 0%, #041014 100%);
+  border-color: rgba(20, 184, 166, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(94, 234, 212, 0.34),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.85),
+    0 14px 36px rgba(0, 0, 0, 0.88);
+}
+body[data-ui-theme="tno"] .hoi-header {
+  background: linear-gradient(180deg, #0c2b31 0%, #05161a 100%);
+  border-bottom-color: rgba(45, 212, 191, 0.58);
+}
+body[data-ui-theme="tno"] .hoi-well {
+  background: #030c0e;
+  border-color: #13444b;
+}
+body[data-ui-theme="tno"] .hoi-btn {
+  background: linear-gradient(180deg, #0d2a30 0%, #06181c 100%);
+  border-color: #1b5c66;
+}
+body[data-ui-theme="tno"] .hoi-btn:hover:not(:disabled) {
+  border-color: rgba(94, 234, 212, 0.85);
+}
+body[data-ui-theme="tno"] .hoi-btn-brass {
+  background: linear-gradient(180deg, #0f766e 0%, #115e59 100%);
+  border-color: #5eead4;
+  color: #f0fdfa;
+}
+body[data-ui-theme="tno"] .hoi-rivet-rule {
+  background: linear-gradient(90deg, rgba(45, 212, 191, 0.05) 0%, rgba(45, 212, 191, 0.7) 50%, rgba(45, 212, 191, 0.05) 100%);
+}
+
+/* Android & Handheld Touch Ergonomics */
+body[data-android-mode="true"] {
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+body[data-android-mode="true"] .touch-target {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.scroll-x-touch {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

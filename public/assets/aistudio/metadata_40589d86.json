@@ -1,0 +1,6 @@
+{
+  "name": "Iron Horizon: Grand Strategy",
+  "description": "Real-time grand strategy wargame with 3D world map, army groups, national focus trees, nuclear deterrence, intelligence agencies, internal politics, and Unity C# simulation parity.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

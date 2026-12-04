@@ -1,0 +1,6 @@
+{
+  "name": "Iron Horizon: Grand Strategy",
+  "description": "Real-time 3D grand strategy wargame featuring historically accurate world borders, division designer, military production lines, global resource trade, diplomacy, national focus trees, nuclear deterrence, intelligence agencies, custom scenario sandbox, and live WebSocket multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
