@@ -629,6 +629,26 @@ export class RtsDetailLayer {
     orientFn: SurfaceOrientFn
   ): void {
     const radius = this.isSoftwareGl || this.isLowLod ? 6 : 8;
+    const minTileX = (snapX - radius) * tileStep - 1.5;
+    const maxTileX = (snapX + radius) * tileStep + 1.5;
+    const minTileZ = (snapZ - radius) * tileStep - 1.5;
+    const maxTileZ = (snapZ + radius) * tileStep + 1.5;
+
+    const nearCityPos: Array<{ x: number; z: number }> = [];
+    for (let ci = 0; ci < engine.cities.length; ci++) {
+      const p = engine.cities[ci].position;
+      if (p.x >= minTileX && p.x <= maxTileX && p.z >= minTileZ && p.z <= maxTileZ) {
+        nearCityPos.push(p);
+      }
+    }
+    const nearBuildingPos: Array<{ x: number; z: number }> = [];
+    for (let bi = 0; bi < engine.buildings.length; bi++) {
+      const p = engine.buildings[bi].position;
+      if (p.x >= minTileX && p.x <= maxTileX && p.z >= minTileZ && p.z <= maxTileZ) {
+        nearBuildingPos.push(p);
+      }
+    }
+
     let treeIdx = 0;
     let grassIdx = 0;
     let cotIdx = 0;
@@ -646,20 +666,20 @@ export class RtsDetailLayer {
 
         // Avoid cluttering right on top of cities/airports/silos
         let nearFacility = false;
-        for (let ci = 0; ci < engine.cities.length; ci++) {
-          const c = engine.cities[ci];
-          const ddx = c.position.x - cx;
-          const ddz = c.position.z - cz;
+        for (let ci = 0; ci < nearCityPos.length; ci++) {
+          const c = nearCityPos[ci];
+          const ddx = c.x - cx;
+          const ddz = c.z - cz;
           if (ddx * ddx + ddz * ddz < 0.72) {
             nearFacility = true;
             break;
           }
         }
         if (!nearFacility) {
-          for (let bi = 0; bi < engine.buildings.length; bi++) {
-            const b = engine.buildings[bi];
-            const ddx = b.position.x - cx;
-            const ddz = b.position.z - cz;
+          for (let bi = 0; bi < nearBuildingPos.length; bi++) {
+            const b = nearBuildingPos[bi];
+            const ddx = b.x - cx;
+            const ddz = b.z - cz;
             if (ddx * ddx + ddz * ddz < 0.95) {
               nearFacility = true;
               break;

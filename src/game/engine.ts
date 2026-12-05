@@ -13,11 +13,13 @@ import {
   resolveRenderBudgets,
 } from '../perf/hardwareProfile';
 import { tacticalAudio } from './audio';
+import { buildMarineThirdPersonRig, disposeMarineRig, MarineRig, resolveShipDeckBounds } from './marineModel';
 import { createUnitVisual, disposeUnitVisualCaches, UnitVisualRig } from './models';
 import {
   BattlefieldEnvironmentHandle,
   BRIDGE_ZS,
   buildBattlefieldEnvironment,
+  buildWarshipGroup,
   getTerrainAt,
   groundHeightAt,
   hasLineOfSight,
@@ -37,8 +39,10 @@ import {
   FastLabelPosition,
   GamePhase,
   HudSnapshot,
+  LinkedNavyUnit,
   MinimapBlip,
   OrderType,
+  RtsTouchMode,
   SectorState,
   StrategicBattleContext,
   TacticalBattleOutcome,
@@ -48,6 +52,7 @@ import {
   WeaponSpec,
   WorldLabel,
 } from './types';
+import { resolveSingleTouchTapAction } from './rtsTouchUtils';
 import { getDeckForFaction, getUnitSpec } from './unitsCatalog';
 
 const GRID_COLS = 42;
@@ -87,7 +92,42 @@ interface SimUnit {
   visual: UnitVisualRig;
   gsTroopId?: string;
   isNeutralForeign?: boolean;
+  countryId?: number;
+  countryName?: string;
   countryShortCode?: string;
+  colorRgb?: [number, number, number];
+  gsDivisionLabel?: string;
+}
+
+interface SimShip {
+  uid: string;
+  data: LinkedNavyUnit;
+  faction: Faction;
+  side: 'PLAYER' | 'ENEMY' | 'NEUTRAL';
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  ammo: number;
+  maxAmmo: number;
+  speed: number;
+  range: number;
+  targetX: number;
+  targetZ: number;
+  hasMoveOrder: boolean;
+  primaryCooldown: number;
+  secondaryCooldown: number;
+  inCombatTimer: number;
+  revealedTimer: number;
+  phase: number;
+  deckHalfW: number;
+  deckHalfLen: number;
+  deckY: number;
+  group: THREE.Group;
+  proxyMesh: THREE.Mesh;
+  selectionRing: THREE.Mesh;
 }
 
 interface Projectile {
@@ -107,6 +147,7 @@ interface Projectile {
   targetX: number;
   targetZ: number;
   targetUnitId: string | null;
+  targetShipId?: string | null;
   weapon: WeaponSpec;
   isGuided: boolean;
   isIndirect: boolean;
@@ -339,6 +380,34 @@ export class WarnoEngine {
   private unitById = new Map<string, SimUnit>();
   private unitUidCounter = 1;
   private selectedUnitIds = new Set<string>();
+  private ships: SimShip[] = [];
+  private shipById = new Map<string, SimShip>();
+  private selectedShipId: string | null = null;
+  private tps: {
+    active: boolean;
+    mode: 'VEHICLE' | 'HELICOPTER' | 'INFANTRY' | 'MARINE_DECK' | 'WARSHIP_HELM';
+    entityId: string;
+    entityType: 'UNIT' | 'SHIP';
+    aimYaw: number;
+    aimPitch: number;
+    camDist: number;
+    heliAlt: number;
+    marineLocalX: number;
+    marineLocalZ: number;
+    marineLocalY: number;
+    marineVelY: number;
+    marineYaw: number;
+    marineWalkPhase: number;
+    marineAmmo: number;
+    marineCooldown: number;
+    marineRig: MarineRig | null;
+    speedKph: number;
+    touchMoveX: number;
+    touchMoveZ: number;
+    touchTurnX: number;
+    touchAscend: number;
+    touchFiring: boolean;
+  } | null = null;
   private readonly spatialCellSize = 55;
   private readonly spatialCols = Math.ceil((MAP_HALF_W * 2) / 55) + 2;
   private readonly spatialRows = Math.ceil((MAP_HALF_H * 2) / 55) + 2;
@@ -395,12 +464,16 @@ export class WarnoEngine {
   private onSelectionBox: (rect: { x: number; y: number; w: number; h: number } | null) => void;
   private onSyncWorldLabels?: (items: FastLabelPosition[]) => void;
   private onRequestExitToStrategic?: (outcome: TacticalBattleOutcome) => void;
+  private onOpenOwnedCity?: (cityId: string) => void;
   private strategicCtx: StrategicBattleContext | null = null;
   private exitRequested = false;
   private isZoomingOut = false;
   private zoomOutProgress = 0;
   private pinchPrevDist: number | null = null;
   private touchPanLast: { x: number; y: number } | null = null;
+  private touchMode: RtsTouchMode = 'select';
+  private activeTouchStart: { x: number; y: number; moved: boolean; boxDragging: boolean } | null = null;
+  private touchPinchCancelled = false;
   private fastLabelScratch: FastLabelPosition[] = [];
 
   constructor(
@@ -474,6 +547,7 @@ export class WarnoEngine {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     // Golden-Hour Daylight Atmosphere
@@ -999,7 +1073,30 @@ export class WarnoEngine {
     fPos.needsUpdate = true;
   }
 
+  public setOnOpenOwnedCity(cb?: (cityId: string) => void) {
+    this.onOpenOwnedCity = cb;
+  }
+
+  public triggerOpenOwnedCity(cityId: string) {
+    this.onOpenOwnedCity?.(cityId);
+  }
+
+  private clearShips() {
+    for (const s of this.ships) {
+      this.scene.remove(s.group);
+      s.proxyMesh.geometry.dispose();
+      (s.proxyMesh.material as THREE.Material).dispose();
+      s.selectionRing.geometry.dispose();
+      (s.selectionRing.material as THREE.Material).dispose();
+    }
+    this.ships = [];
+    this.shipById.clear();
+    this.selectedShipId = null;
+  }
+
   public startStrategicBattle(ctx: StrategicBattleContext) {
+    this.exitThirdPerson(true);
+    this.clearShips();
     this.phase = 'PLAYING';
     this.paused = false;
     this.speed = 1;
@@ -1034,6 +1131,7 @@ export class WarnoEngine {
     this.particleInstMesh.count = 0;
 
     // Rebuild 3D battlefield tailored 1:1 to exact zoomed GS biome, landmarks, coasts, navies, borders & presence
+    this.gsDaysOffset = 0;
     this.rebuildEnvironment({
       biome: ctx.dominantBiome,
       landmarks: ctx.landmarks,
@@ -1051,6 +1149,93 @@ export class WarnoEngine {
       linkedLandmarks: ctx.linkedLandmarks,
       linkedNavies: ctx.linkedNavies,
       waterGrid: ctx.waterGrid,
+      waterMaskCols: ctx.waterMaskCols,
+      waterMaskRows: ctx.waterMaskRows,
+      waterMask: ctx.waterMask,
+      manageNaviesExternally: true,
+      biomeGrid: ctx.biomeGrid,
+      sampledCountryIdGrid: ctx.sampledCountryIdGrid,
+      linkedBorders: ctx.linkedBorders,
+    });
+
+    // Spawn live selectable/combatant warships from GS linkedNavies
+    ctx.linkedNavies.forEach((nv, idx) => {
+      const shipGroup = buildWarshipGroup(nv, !this.isSoftwareGl);
+      const bounds = resolveShipDeckBounds(nv.flagshipClass, nv.isSubmarine);
+      const ringGeo = new THREE.RingGeometry(bounds.deckHalfLen + 2.2, bounds.deckHalfLen + 3.6, 36);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: nv.side === 'PLAYER' ? 0x38bdf8 : nv.side === 'ENEMY' ? 0xef4444 : 0xeab308,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      });
+      const selectionRing = new THREE.Mesh(ringGeo, ringMat);
+      selectionRing.position.set(0, 0.4, 0);
+      selectionRing.visible = false;
+      shipGroup.add(selectionRing);
+
+      const proxyGeo = new THREE.BoxGeometry(bounds.deckHalfW * 3.0, 12, bounds.deckHalfLen * 2.4);
+      const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
+      const proxyMesh = new THREE.Mesh(proxyGeo, proxyMat);
+      proxyMesh.position.set(0, 4.5, 0);
+      proxyMesh.layers.set(1);
+      proxyMesh.userData.shipUid = nv.id;
+      shipGroup.add(proxyMesh);
+
+      this.scene.add(shipGroup);
+
+      const enemyFaction: Faction = ctx.playerFaction === 'NATO' ? 'PACT' : 'NATO';
+      const faction: Faction = nv.side === 'ENEMY' ? enemyFaction : ctx.playerFaction;
+      const baseHp =
+        nv.flagshipClass === 'Carrier'
+          ? 1800
+          : nv.flagshipClass === 'Cruiser'
+            ? 1250
+            : nv.flagshipClass === 'Destroyer'
+              ? 920
+              : nv.flagshipClass === 'SSBN'
+                ? 820
+                : nv.flagshipClass === 'AttackSub'
+                  ? 560
+                  : 680;
+      const maxHp = Math.round(baseHp * (0.7 + nv.shipCount * 0.3));
+      const ship: SimShip = {
+        uid: nv.id,
+        data: nv,
+        faction,
+        side: nv.side,
+        x: nv.rtsX,
+        y: -1.1,
+        z: nv.rtsZ,
+        yaw: nv.yaw,
+        hp: Math.max(50, Math.round(maxHp * nv.hpRatio)),
+        maxHp,
+        ammo: 48,
+        maxAmmo: 48,
+        speed: nv.isSubmarine ? 13 : nv.flagshipClass === 'Frigate' || nv.flagshipClass === 'Destroyer' ? 16 : 12.5,
+        range: nv.flagshipClass === 'Carrier' ? 250 : nv.flagshipClass === 'Cruiser' ? 215 : 180,
+        targetX: nv.rtsX,
+        targetZ: nv.rtsZ,
+        hasMoveOrder: false,
+        primaryCooldown: 0.8 + (idx % 3) * 0.3,
+        secondaryCooldown: 1.2,
+        inCombatTimer: 0,
+        revealedTimer: 0,
+        phase: idx * 1.3,
+        deckHalfW: bounds.deckHalfW,
+        deckHalfLen: bounds.deckHalfLen,
+        deckY: bounds.deckY,
+        group: shipGroup,
+        proxyMesh,
+        selectionRing,
+      };
+      this.ships.push(ship);
+      this.shipById.set(ship.uid, ship);
+      if (ship.side === 'PLAYER') {
+        this.revealFogAround(ship.x, ship.z, 210);
+      }
     });
 
     // Apply real player & enemy country colors to terrain shader & minimap
@@ -1141,7 +1326,11 @@ export class WarnoEngine {
       const u = this.spawnUnit(lt.specId, sx, sz, lt.yaw, false);
       if (!u) continue;
       u.gsTroopId = lt.gsTroopId;
+      u.countryId = lt.countryId;
+      u.countryName = lt.countryName;
       u.countryShortCode = lt.countryShortCode;
+      u.colorRgb = lt.colorRgb;
+      u.gsDivisionLabel = lt.gsDivisionLabel;
       u.hp = Math.max(10, Math.round(unitSpec.maxHp * lt.hpRatio));
       u.morale = Math.max(25, Math.round(100 * lt.orgRatio));
       if (lt.side === 'NEUTRAL') {
@@ -1308,6 +1497,8 @@ export class WarnoEngine {
   }
 
   private setupMatch(faction: Faction, isTitleBackdrop: boolean) {
+    this.exitThirdPerson(true);
+    this.clearShips();
     this.playerFaction = faction;
     this.natoScore = 0;
     this.pactScore = 0;
@@ -1423,6 +1614,8 @@ export class WarnoEngine {
     const uid = `u_${this.unitUidCounter++}`;
     visual.proxyMesh.userData.unitUid = uid;
 
+    const ctx = this.strategicCtx;
+    const isPlayerUnit = spec.faction === this.playerFaction;
     const unit: SimUnit = {
       uid,
       spec,
@@ -1455,6 +1648,26 @@ export class WarnoEngine {
       salvoTargetX: 0,
       salvoTargetZ: 0,
       visual,
+      countryId: ctx
+        ? isPlayerUnit
+          ? ctx.playerCountryId
+          : (ctx.enemyCountryId ?? undefined)
+        : undefined,
+      countryName: ctx
+        ? isPlayerUnit
+          ? ctx.playerCountryName
+          : ctx.enemyCountryName
+        : undefined,
+      countryShortCode: ctx
+        ? isPlayerUnit
+          ? ctx.playerShortCode
+          : ctx.enemyShortCode
+        : undefined,
+      colorRgb: ctx
+        ? isPlayerUnit
+          ? ctx.playerColorRgb
+          : ctx.enemyColorRgb
+        : undefined,
     };
 
     this.units.push(unit);
@@ -1580,9 +1793,232 @@ export class WarnoEngine {
     this.camTarget.z = THREE.MathUtils.clamp(z, -MAP_HALF_H, MAP_HALF_H);
   }
 
+  public setTouchMode(mode: RtsTouchMode) {
+    this.touchMode = mode;
+    this.isDraggingBox = false;
+    this.activeTouchStart = null;
+    this.onSelectionBox(null);
+    this.emitHud();
+  }
+
+  public zoomByFactor(factor: number) {
+    if (this.phase !== 'PLAYING' || this.isZoomingOut) return;
+    this.diveTargetDistance = null;
+    if (this.strategicCtx && factor > 1 && this.camDistance >= 420) {
+      this.requestExitToStrategic();
+      return;
+    }
+    this.camDistance = THREE.MathUtils.clamp(this.camDistance * factor, 26, 450);
+    const t = (this.camDistance - 26) / (450 - 26);
+    this.camPitch = THREE.MathUtils.lerp(0.48, 1.12, t);
+    this.emitHud();
+  }
+
+  public selectAllPlayerUnits() {
+    if (this.phase !== 'PLAYING') return;
+    this.clearSelection();
+    let count = 0;
+    for (const u of this.units) {
+      if (u.faction === this.playerFaction && !u.isNeutralForeign) {
+        this.selectedUnitIds.add(u.uid);
+        u.visual.selectionRing.visible = true;
+        count++;
+      }
+    }
+    if (count > 0) tacticalAudio.playOrderAck();
+    this.emitHud();
+  }
+
+  public selectShipById(shipId: string) {
+    const s = this.shipById.get(shipId);
+    if (!s || s.hp <= 0) return;
+    this.clearSelection();
+    this.selectedShipId = s.uid;
+    s.selectionRing.visible = true;
+    tacticalAudio.playOrderAck();
+    this.emitHud();
+  }
+
+  public enterThirdPerson(targetUnitOrShipId?: string): boolean {
+    if (this.phase !== 'PLAYING') return false;
+    if (this.tps?.active) return true;
+
+    let ship: SimShip | undefined;
+    let unit: SimUnit | undefined;
+
+    if (targetUnitOrShipId) {
+      unit = this.units.find((u) => u.uid === targetUnitOrShipId && u.faction === this.playerFaction && !u.isNeutralForeign && u.hp > 0);
+      if (!unit) {
+        ship = this.ships.find((s) => s.uid === targetUnitOrShipId && s.side === 'PLAYER' && s.hp > 0);
+      }
+    } else {
+      if (this.selectedUnitIds.size === 1) {
+        const onlyId = Array.from(this.selectedUnitIds)[0];
+        unit = this.units.find((u) => u.uid === onlyId && u.faction === this.playerFaction && !u.isNeutralForeign && u.hp > 0);
+      }
+      if (!unit && this.selectedShipId) {
+        ship = this.ships.find((s) => s.uid === this.selectedShipId && s.side === 'PLAYER' && s.hp > 0);
+      }
+    }
+
+    if (unit) {
+      const mode: 'VEHICLE' | 'HELICOPTER' | 'INFANTRY' = unit.spec.isHelicopter
+        ? 'HELICOPTER'
+        : unit.spec.isInfantry
+          ? 'INFANTRY'
+          : 'VEHICLE';
+      this.clearSelection();
+      this.selectedUnitIds.add(unit.uid);
+      unit.visual.selectionRing.visible = true;
+      unit.order = 'IDLE';
+      unit.targetUnitId = null;
+      this.tps = {
+        active: true,
+        mode,
+        entityId: unit.uid,
+        entityType: 'UNIT',
+        aimYaw: unit.turretYaw || unit.hullYaw,
+        aimPitch: -0.06,
+        camDist: mode === 'INFANTRY' ? 9 : mode === 'HELICOPTER' ? 18 : 13,
+        heliAlt: 13.8,
+        marineLocalX: 0,
+        marineLocalZ: 0,
+        marineLocalY: 0,
+        marineVelY: 0,
+        marineYaw: 0,
+        marineWalkPhase: 0,
+        marineAmmo: 40,
+        marineCooldown: 0,
+        marineRig: null,
+        speedKph: 0,
+        touchMoveX: 0,
+        touchMoveZ: 0,
+        touchTurnX: 0,
+        touchAscend: 0,
+        touchFiring: false,
+      };
+      this.diveTargetDistance = null;
+      this.paused = false;
+      tacticalAudio.playOrderAck();
+      this.emitHud();
+      return true;
+    }
+
+    if (ship) {
+      this.clearSelection();
+      this.selectedShipId = ship.uid;
+      ship.selectionRing.visible = true;
+      const marineRig = buildMarineThirdPersonRig(this.budgets.shaderQuality === 'fast_lambert');
+      marineRig.root.position.set(0, ship.deckY, ship.deckHalfLen * 0.42);
+      ship.group.add(marineRig.root);
+      this.tps = {
+        active: true,
+        mode: 'MARINE_DECK',
+        entityId: ship.uid,
+        entityType: 'SHIP',
+        aimYaw: ship.yaw,
+        aimPitch: -0.05,
+        camDist: 10.5,
+        heliAlt: 0,
+        marineLocalX: 0,
+        marineLocalZ: ship.deckHalfLen * 0.42,
+        marineLocalY: 0,
+        marineVelY: 0,
+        marineYaw: 0,
+        marineWalkPhase: 0,
+        marineAmmo: 60,
+        marineCooldown: 0,
+        marineRig,
+        speedKph: 0,
+        touchMoveX: 0,
+        touchMoveZ: 0,
+        touchTurnX: 0,
+        touchAscend: 0,
+        touchFiring: false,
+      };
+      this.diveTargetDistance = null;
+      this.paused = false;
+      tacticalAudio.playOrderAck();
+      this.emitHud();
+      return true;
+    }
+    return false;
+  }
+
+  public exitThirdPerson(silent = false) {
+    if (!this.tps) return;
+    if (this.tps.marineRig) {
+      this.tps.marineRig.root.parent?.remove(this.tps.marineRig.root);
+      disposeMarineRig(this.tps.marineRig);
+      this.tps.marineRig = null;
+    }
+    const entityId = this.tps.entityId;
+    const entityType = this.tps.entityType;
+    this.tps = null;
+    if (!silent) {
+      if (entityType === 'UNIT') {
+        const u = this.unitById.get(entityId);
+        if (u) this.camTarget.set(u.x, u.y, u.z);
+      } else {
+        const s = this.shipById.get(entityId);
+        if (s) this.camTarget.set(s.x, 0, s.z);
+      }
+      this.camDistance = 54;
+      this.camPitch = 0.56;
+      this.emitHud();
+    }
+  }
+
+  public toggleWarshipStation() {
+    if (!this.tps || this.tps.entityType !== 'SHIP') return;
+    if (this.tps.mode === 'MARINE_DECK') {
+      this.tps.mode = 'WARSHIP_HELM';
+      this.tps.camDist = 26;
+      this.tps.aimPitch = -0.14;
+      if (this.tps.marineRig) this.tps.marineRig.root.visible = false;
+    } else {
+      this.tps.mode = 'MARINE_DECK';
+      this.tps.camDist = 10.5;
+      this.tps.aimPitch = -0.05;
+      if (this.tps.marineRig) this.tps.marineRig.root.visible = true;
+    }
+    tacticalAudio.playOrderAck();
+    this.emitHud();
+  }
+
+  public setThirdPersonTouchInput(
+    moveX: number,
+    moveZ: number,
+    turnX: number,
+    ascend: number,
+    firing: boolean,
+  ) {
+    if (!this.tps) return;
+    this.tps.touchMoveX = moveX;
+    this.tps.touchMoveZ = moveZ;
+    this.tps.touchTurnX = turnX;
+    this.tps.touchAscend = ascend;
+    this.tps.touchFiring = firing;
+  }
+
+  public fireThirdPersonPrimary() {
+    this.fireThirdPersonWeapon(false);
+  }
+
+  public fireThirdPersonSecondary() {
+    this.fireThirdPersonWeapon(true);
+  }
+
+  public clearUnitSelection() {
+    this.clearSelection();
+    this.emitHud();
+  }
+
   private clearSelection() {
     for (const u of this.units) u.visual.selectionRing.visible = false;
     this.selectedUnitIds.clear();
+    for (const s of this.ships) s.selectionRing.visible = false;
+    this.selectedShipId = null;
   }
 
   private triggerAlert(msg: string) {
@@ -1693,6 +2129,70 @@ export class WarnoEngine {
       return;
     }
 
+    if (this.tps?.active) {
+      let anchorX = this.camTarget.x;
+      let anchorY = this.camTarget.y;
+      let anchorZ = this.camTarget.z;
+      let lookAheadY = 1.6;
+      if (this.tps.entityType === 'UNIT') {
+        const u = this.unitById.get(this.tps.entityId);
+        if (!u || u.hp <= 0) {
+          this.exitThirdPerson();
+          return;
+        }
+        anchorX = u.x;
+        anchorZ = u.z;
+        anchorY = u.y + (this.tps.mode === 'HELICOPTER' ? this.tps.heliAlt : this.tps.mode === 'INFANTRY' ? 1.8 : 2.3);
+        lookAheadY = anchorY - (this.tps.mode === 'HELICOPTER' ? 1.2 : 0.3);
+      } else {
+        const s = this.shipById.get(this.tps.entityId);
+        if (!s || s.hp <= 0) {
+          this.exitThirdPerson();
+          return;
+        }
+        if (this.tps.mode === 'MARINE_DECK') {
+          const sinY = Math.sin(s.yaw);
+          const cosY = Math.cos(s.yaw);
+          anchorX = s.x + this.tps.marineLocalZ * sinY + this.tps.marineLocalX * cosY;
+          anchorZ = s.z + this.tps.marineLocalZ * cosY - this.tps.marineLocalX * sinY;
+          anchorY = s.y + s.deckY + this.tps.marineLocalY + 2.2;
+          lookAheadY = anchorY - 0.1;
+        } else {
+          anchorX = s.x;
+          anchorZ = s.z;
+          anchorY = s.y + s.deckY + 4.5;
+          lookAheadY = anchorY - 0.5;
+        }
+      }
+
+      const dist = this.tps.camDist;
+      const elevOffset = Math.sin(-this.tps.aimPitch) * dist + (this.tps.mode === 'WARSHIP_HELM' ? 7.5 : 3.1);
+      const horizBack = Math.cos(this.tps.aimPitch) * dist;
+      const desiredCamX = anchorX - Math.sin(this.tps.aimYaw) * horizBack;
+      const desiredCamZ = anchorZ - Math.cos(this.tps.aimYaw) * horizBack;
+      const groundAtCam = groundHeightAt(desiredCamX, desiredCamZ);
+      const desiredCamY = Math.max(groundAtCam + 1.8, anchorY + elevOffset);
+
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, desiredCamX, 18, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, desiredCamY, 18, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, desiredCamZ, 18, dt);
+
+      const lookX = anchorX + Math.sin(this.tps.aimYaw) * 28;
+      const lookZ = anchorZ + Math.cos(this.tps.aimYaw) * 28;
+      const lookY = lookAheadY + Math.sin(this.tps.aimPitch) * 24;
+      this.camTarget.set(anchorX, anchorY, anchorZ);
+      this.camera.lookAt(lookX, lookY, lookZ);
+
+      this.sunLight.position.set(
+        anchorX + this.sunDirVec.x,
+        Math.max(95, Math.abs(this.sunDirVec.y)),
+        anchorZ + this.sunDirVec.z,
+      );
+      this.sunLight.target.position.set(anchorX, anchorY, anchorZ);
+      this.sunLight.target.updateMatrixWorld();
+      return;
+    }
+
     const panSpeed = (110 + this.camDistance * 1.15) * dt;
     const forwardX = -Math.sin(this.camYaw);
     const forwardZ = -Math.cos(this.camYaw);
@@ -1760,9 +2260,15 @@ export class WarnoEngine {
     this.sunLight.target.updateMatrixWorld();
   }
 
+  private gsDaysOffset = 0;
+
   private updateDayNightAtmosphere(dt: number) {
     if (this.dayNightEnabled && this.phase === 'PLAYING' && !this.paused) {
-      this.sunPhase = (this.sunPhase + dt * 0.0042) % 1;
+      this.sunPhase += dt * 0.0042;
+      if (this.sunPhase >= 1) {
+        this.gsDaysOffset += Math.floor(this.sunPhase);
+        this.sunPhase %= 1;
+      }
     }
     const sunAngle = this.sunPhase * Math.PI * 2;
     const elev = Math.sin(sunAngle); // +1 noon, -1 midnight
@@ -2174,12 +2680,18 @@ export class WarnoEngine {
       this.updateSpotting();
     }
 
+    // 3b. Direct Third-Person Control Step (Ground Vehicles, Helicopters, Infantry, Warship Marine & Helm)
+    if (this.tps?.active) {
+      this.updateThirdPersonControl(dt);
+    }
+
     // 4. Units Update (Supply-Line Check, Morale, Solid Collision Movement, Combat)
     const cellW = (MAP_HALF_W * 2) / GRID_COLS;
     const cellH = (MAP_HALF_H * 2) / GRID_ROWS;
 
     for (const u of this.units) {
       if (u.hp <= 0) continue;
+      const isTpsControlled = this.tps?.active && this.tps.entityType === 'UNIT' && this.tps.entityId === u.uid;
 
       u.primaryCooldown = Math.max(0, u.primaryCooldown - dt);
       u.secondaryCooldown = Math.max(0, u.secondaryCooldown - dt);
@@ -2252,22 +2764,24 @@ export class WarnoEngine {
         }
       }
 
-      if (cohesion === 'ROUTED' && u.order !== 'REVERSE') {
-        const homeX = this.strategicCtx
-          ? u.faction === this.playerFaction
-            ? this.strategicCtx.playerSpawnAnchor.edgeX
-            : this.strategicCtx.enemySpawnAnchor.edgeX
-          : u.faction === 'NATO'
-            ? -640
-            : 640;
-        const homeZ = this.strategicCtx
-          ? u.faction === this.playerFaction
-            ? this.strategicCtx.playerSpawnAnchor.edgeZ
-            : this.strategicCtx.enemySpawnAnchor.edgeZ
-          : u.z;
-        this.moveUnitToward(u, homeX, homeZ, dt, 1.1, false);
-      } else {
-        this.updateUnitMovement(u, cohesion, dt);
+      if (!isTpsControlled) {
+        if (cohesion === 'ROUTED' && u.order !== 'REVERSE') {
+          const homeX = this.strategicCtx
+            ? u.faction === this.playerFaction
+              ? this.strategicCtx.playerSpawnAnchor.edgeX
+              : this.strategicCtx.enemySpawnAnchor.edgeX
+            : u.faction === 'NATO'
+              ? -640
+              : 640;
+          const homeZ = this.strategicCtx
+            ? u.faction === this.playerFaction
+              ? this.strategicCtx.playerSpawnAnchor.edgeZ
+              : this.strategicCtx.enemySpawnAnchor.edgeZ
+            : u.z;
+          this.moveUnitToward(u, homeX, homeZ, dt, 1.1, false);
+        } else {
+          this.updateUnitMovement(u, cohesion, dt);
+        }
       }
 
       // Solid Building & Ground Unit Separation
@@ -2281,7 +2795,8 @@ export class WarnoEngine {
       const terr = getTerrainAt(u.x, u.z);
       u.cover = terr.surface;
       u.y = groundHeightAt(u.x, u.z);
-      u.visual.root.position.set(u.x, u.y, u.z);
+      const extraHeliY = isTpsControlled && u.spec.isHelicopter ? (this.tps!.heliAlt - 13.8) : 0;
+      u.visual.root.position.set(u.x, u.y + extraHeliY, u.z);
       u.visual.root.rotation.y = u.hullYaw;
       if (u.visual.barrelPivot) {
         u.visual.barrelPivot.position.z = (u.spec.category === 'TNK' ? 1.7 : 1.15) - u.recoil;
@@ -2293,10 +2808,13 @@ export class WarnoEngine {
         u.visual.root.visible = u.spottedByPlayer || u.revealedTimer > 0;
       }
 
-      if (cohesion !== 'ROUTED' && !u.isNeutralForeign) {
+      if (!isTpsControlled && cohesion !== 'ROUTED' && !u.isNeutralForeign) {
         this.updateUnitCombat(u, cohesion, dt);
       }
     }
+
+    // 4b. Live Naval Fleets & Coastal Combat Update
+    this.updateShips(dt);
 
     // Soft Ground Unit-to-Unit Separation via Spatial Hash (O(N) even on 300+ unit battles)
     for (let i = 0; i < this.units.length; i++) {
@@ -2708,12 +3226,557 @@ export class WarnoEngine {
     }
   }
 
+  private updateThirdPersonControl(dt: number) {
+    const tps = this.tps;
+    if (!tps || !tps.active) return;
+
+    const turnKey =
+      (this.keysHeld.has('KeyQ') ? 1 : 0) - (this.keysHeld.has('KeyE') ? 1 : 0) - tps.touchTurnX;
+    if (tps.mode !== 'MARINE_DECK') {
+      tps.aimYaw += turnKey * 1.9 * dt;
+    } else if (Math.abs(turnKey) > 0.01) {
+      tps.aimYaw += turnKey * 1.9 * dt;
+    }
+
+    const fwdIn =
+      (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0) -
+      (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0) +
+      tps.touchMoveZ;
+    const rightIn =
+      (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight') ? 1 : 0) -
+      (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft') ? 1 : 0) +
+      tps.touchMoveX;
+
+    if (tps.entityType === 'UNIT') {
+      const u = this.unitById.get(tps.entityId);
+      if (!u || u.hp <= 0) {
+        this.exitThirdPerson();
+        return;
+      }
+
+      const sinA = Math.sin(tps.aimYaw);
+      const cosA = Math.cos(tps.aimYaw);
+      const terr = getTerrainAt(u.x, u.z);
+      const baseSpd =
+        u.spec.speed *
+        (u.spec.isHelicopter ? 1.3 : terr.surface === 'ROAD' || terr.surface === 'BRIDGE' ? u.spec.roadMult : terr.speedMult);
+
+      if (tps.mode === 'HELICOPTER') {
+        const asc =
+          (this.keysHeld.has('KeyR') || this.keysHeld.has('Space') ? 1 : 0) -
+          (this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight') ? 1 : 0) +
+          tps.touchAscend;
+        tps.heliAlt = THREE.MathUtils.clamp(tps.heliAlt + asc * 16 * dt, 7.5, 48);
+
+        const moveX = sinA * fwdIn - cosA * rightIn;
+        const moveZ = cosA * fwdIn + sinA * rightIn;
+        const mag = Math.hypot(moveX, moveZ);
+        if (mag > 0.05) {
+          const nx = moveX / Math.max(1, mag);
+          const nz = moveZ / Math.max(1, mag);
+          u.x = THREE.MathUtils.clamp(u.x + nx * baseSpd * dt, -MAP_HALF_W + 6, MAP_HALF_W - 6);
+          u.z = THREE.MathUtils.clamp(u.z + nz * baseSpd * dt, -MAP_HALF_H + 6, MAP_HALF_H - 6);
+          tps.speedKph = Math.round(baseSpd * 3.8);
+        } else {
+          tps.speedKph = 0;
+        }
+        u.hullYaw = lerpAngle(u.hullYaw, tps.aimYaw, Math.min(1, dt * 7));
+        u.turretYaw = tps.aimYaw;
+      } else {
+        const throttle = THREE.MathUtils.clamp(fwdIn, -0.7, 1.0);
+        const steer = THREE.MathUtils.clamp(rightIn, -1, 1);
+        if (tps.mode === 'VEHICLE') {
+          u.hullYaw -= steer * 2.1 * dt * (throttle < -0.1 ? -1 : 1);
+          const spd = throttle * baseSpd;
+          const candX = THREE.MathUtils.clamp(u.x + Math.sin(u.hullYaw) * spd * dt, -MAP_HALF_W + 5, MAP_HALF_W - 5);
+          const candZ = THREE.MathUtils.clamp(u.z + Math.cos(u.hullYaw) * spd * dt, -MAP_HALF_H + 5, MAP_HALF_H - 5);
+          if (!isInSeaWater(candX, candZ) && (!isInRiverWater(candX, candZ) || isOnBridge(candX, candZ))) {
+            u.x = candX;
+            u.z = candZ;
+          }
+          tps.speedKph = Math.round(Math.abs(spd) * 3.1);
+          u.turretYaw = lerpAngle(u.turretYaw, tps.aimYaw, Math.min(1, dt * 8));
+          if (u.visual.turretPivot) u.visual.turretPivot.rotation.y = u.turretYaw - u.hullYaw;
+        } else {
+          const moveX = sinA * fwdIn - cosA * rightIn;
+          const moveZ = cosA * fwdIn + sinA * rightIn;
+          const mag = Math.hypot(moveX, moveZ);
+          if (mag > 0.05) {
+            const nx = moveX / Math.max(1, mag);
+            const nz = moveZ / Math.max(1, mag);
+            const candX = THREE.MathUtils.clamp(u.x + nx * baseSpd * dt, -MAP_HALF_W + 5, MAP_HALF_W - 5);
+            const candZ = THREE.MathUtils.clamp(u.z + nz * baseSpd * dt, -MAP_HALF_H + 5, MAP_HALF_H - 5);
+            if (!isInSeaWater(candX, candZ) && (!isInRiverWater(candX, candZ) || isOnBridge(candX, candZ))) {
+              u.x = candX;
+              u.z = candZ;
+            }
+            u.hullYaw = lerpAngle(u.hullYaw, Math.atan2(nx, nz), Math.min(1, dt * 10));
+            tps.speedKph = Math.round(baseSpd * 1.9);
+          } else {
+            u.hullYaw = lerpAngle(u.hullYaw, tps.aimYaw, Math.min(1, dt * 7));
+            tps.speedKph = 0;
+          }
+          u.turretYaw = tps.aimYaw;
+        }
+      }
+      this.revealFogAround(u.x, u.z, u.spec.optics * 1.15);
+      if (tps.touchFiring) this.fireThirdPersonWeapon(false);
+    } else {
+      const s = this.shipById.get(tps.entityId);
+      if (!s || s.hp <= 0) {
+        this.exitThirdPerson();
+        return;
+      }
+      if (tps.mode === 'MARINE_DECK') {
+        tps.marineCooldown = Math.max(0, tps.marineCooldown - dt);
+        const relYaw = tps.aimYaw - s.yaw;
+        const sinR = Math.sin(relYaw);
+        const cosR = Math.cos(relYaw);
+        const lxVel = sinR * fwdIn - cosR * rightIn;
+        const lzVel = cosR * fwdIn + sinR * rightIn;
+        const mag = Math.hypot(lxVel, lzVel);
+        const walkSpeed = 7.5;
+        if (mag > 0.05) {
+          tps.marineLocalX = THREE.MathUtils.clamp(
+            tps.marineLocalX + (lxVel / Math.max(1, mag)) * walkSpeed * dt,
+            -s.deckHalfW,
+            s.deckHalfW,
+          );
+          tps.marineLocalZ = THREE.MathUtils.clamp(
+            tps.marineLocalZ + (lzVel / Math.max(1, mag)) * walkSpeed * dt,
+            -s.deckHalfLen,
+            s.deckHalfLen,
+          );
+          tps.marineYaw = Math.atan2(lxVel, lzVel);
+          tps.marineWalkPhase += dt * 11;
+          tps.speedKph = 14;
+        } else {
+          tps.marineYaw = relYaw;
+          tps.speedKph = 0;
+        }
+        if ((this.keysHeld.has('Space') || tps.touchAscend > 0.3) && tps.marineLocalY <= 0.01) {
+          tps.marineVelY = 6.2;
+        }
+        tps.marineVelY -= 16 * dt;
+        tps.marineLocalY = Math.max(0, tps.marineLocalY + tps.marineVelY * dt);
+        if (tps.marineLocalY <= 0) tps.marineVelY = 0;
+
+        if (tps.marineRig) {
+          tps.marineRig.root.position.set(tps.marineLocalX, s.deckY + tps.marineLocalY, tps.marineLocalZ);
+          tps.marineRig.root.rotation.y = tps.marineYaw;
+          const swing = mag > 0.05 ? Math.sin(tps.marineWalkPhase) * 0.55 : 0;
+          tps.marineRig.leftLeg.rotation.x = swing;
+          tps.marineRig.rightLeg.rotation.x = -swing;
+        }
+        if (tps.touchFiring) this.fireThirdPersonWeapon(false);
+      } else {
+        // WARSHIP_HELM: steer entire warship over ocean & bombard enemies
+        const throttle = THREE.MathUtils.clamp(fwdIn, -0.5, 1.0);
+        const steer = THREE.MathUtils.clamp(rightIn, -1, 1);
+        s.yaw -= steer * 0.65 * dt * (throttle < -0.05 ? -1 : 1);
+        const candX = THREE.MathUtils.clamp(s.x + Math.sin(s.yaw) * throttle * s.speed * dt, -MAP_HALF_W + 18, MAP_HALF_W - 18);
+        const candZ = THREE.MathUtils.clamp(s.z + Math.cos(s.yaw) * throttle * s.speed * dt, -MAP_HALF_H + 18, MAP_HALF_H - 18);
+        if (isInSeaWater(candX, candZ)) {
+          s.x = candX;
+          s.z = candZ;
+        }
+        s.hasMoveOrder = false;
+        tps.speedKph = Math.round(Math.abs(throttle) * s.speed * 2.2);
+        if (tps.touchFiring) this.fireThirdPersonWeapon(false);
+      }
+      this.revealFogAround(s.x, s.z, 220);
+    }
+  }
+
+  private fireThirdPersonWeapon(useSecondary: boolean) {
+    const tps = this.tps;
+    if (!tps || !tps.active || this.phase !== 'PLAYING') return;
+
+    const dirX = Math.sin(tps.aimYaw) * Math.cos(tps.aimPitch);
+    const dirY = Math.sin(tps.aimPitch);
+    const dirZ = Math.cos(tps.aimYaw) * Math.cos(tps.aimPitch);
+
+    if (tps.entityType === 'UNIT') {
+      const u = this.unitById.get(tps.entityId);
+      if (!u || u.hp <= 0 || u.ammo <= 0) return;
+      const w = (useSecondary && u.spec.secondaryWeapon) ? u.spec.secondaryWeapon : u.spec.primaryWeapon ?? u.spec.secondaryWeapon;
+      if (!w) return;
+      const isPrimary = w === u.spec.primaryWeapon;
+      if ((isPrimary ? u.primaryCooldown : u.secondaryCooldown) > 0) return;
+      const cost = w.ammoCost ?? 1;
+      if (u.ammo < cost) return;
+      u.ammo -= cost;
+      if (isPrimary) u.primaryCooldown = Math.max(0.22, w.reloadTime * 0.65);
+      else u.secondaryCooldown = Math.max(0.35, w.reloadTime * 0.75);
+
+      const aimDist = Math.min(w.range * 0.92, 130);
+      const tx = THREE.MathUtils.clamp(u.x + dirX * aimDist, -MAP_HALF_W + 4, MAP_HALF_W - 4);
+      const tz = THREE.MathUtils.clamp(u.z + dirZ * aimDist, -MAP_HALF_H + 4, MAP_HALF_H - 4);
+      let snapUnit: SimUnit | null = null;
+      let snapShip: SimShip | null = null;
+      let bestScore = 18;
+      for (const e of this.units) {
+        if (e.faction === u.faction || e.hp <= 0 || e.isNeutralForeign) continue;
+        const d = Math.hypot(e.x - tx, e.z - tz);
+        if (d < bestScore) {
+          bestScore = d;
+          snapUnit = e;
+        }
+      }
+      if (!snapUnit) {
+        for (const es of this.ships) {
+          if (es.side === 'PLAYER' || es.side === 'NEUTRAL' || es.hp <= 0) continue;
+          const d = Math.hypot(es.x - tx, es.z - tz);
+          if (d < 24) {
+            snapShip = es;
+            break;
+          }
+        }
+      }
+      u.turretYaw = tps.aimYaw;
+      this.fireProjectile(
+        u,
+        snapUnit,
+        snapUnit ? snapUnit.x : snapShip ? snapShip.x : tx,
+        snapUnit ? snapUnit.z : snapShip ? snapShip.z : tz,
+        w,
+        snapShip?.uid ?? null,
+      );
+      this.emitHud();
+      return;
+    }
+
+    const s = this.shipById.get(tps.entityId);
+    if (!s || s.hp <= 0) return;
+
+    if (tps.mode === 'MARINE_DECK') {
+      if (tps.marineCooldown > 0 || tps.marineAmmo <= 0) return;
+      tps.marineAmmo--;
+      tps.marineCooldown = useSecondary ? 1.4 : 0.24;
+      const marineWeapon: WeaponSpec = useSecondary
+        ? {
+            name: 'AT-4 Shipboard Rocket',
+            range: 145,
+            damage: 65,
+            ap: 14,
+            suppression: 24,
+            reloadTime: 1.4,
+            projectileSpeed: 120,
+            splashRadius: 6,
+            canTargetGround: true,
+            canTargetHeli: true,
+          }
+        : {
+            name: 'M16A2 / SAW Burst',
+            range: 95,
+            damage: 18,
+            ap: 2,
+            suppression: 12,
+            reloadTime: 0.24,
+            projectileSpeed: 170,
+            splashRadius: 1.5,
+            canTargetGround: true,
+            canTargetHeli: true,
+          };
+
+      const sinY = Math.sin(s.yaw);
+      const cosY = Math.cos(s.yaw);
+      const mx = s.x + tps.marineLocalZ * sinY + tps.marineLocalX * cosY;
+      const mz = s.z + tps.marineLocalZ * cosY - tps.marineLocalX * sinY;
+      const my = s.y + s.deckY + tps.marineLocalY + 1.5;
+      const aimDist = Math.min(marineWeapon.range, 110);
+      const tx = mx + dirX * aimDist;
+      const tz = mz + dirZ * aimDist;
+      const ty = my + dirY * aimDist;
+      this.spawnRawProjectile(
+        s.uid,
+        s.faction,
+        mx,
+        my,
+        mz,
+        tx,
+        ty,
+        tz,
+        null,
+        null,
+        marineWeapon,
+        0xfde047,
+      );
+      s.inCombatTimer = Math.max(s.inCombatTimer, 4.0);
+    } else {
+      if (s.primaryCooldown > 0 || s.ammo <= 0) return;
+      s.ammo--;
+      s.primaryCooldown = useSecondary ? 1.8 : 1.15;
+      const deckWeapon: WeaponSpec = useSecondary
+        ? {
+            name: 'Harpoon / AShM Salvo',
+            range: 240,
+            damage: 145,
+            ap: 22,
+            suppression: 42,
+            reloadTime: 1.8,
+            projectileSpeed: 105,
+            splashRadius: 12,
+            isGuided: true,
+            canTargetGround: true,
+            canTargetHeli: false,
+          }
+        : {
+            name: '127mm Naval Deck Gun',
+            range: 210,
+            damage: 95,
+            ap: 18,
+            suppression: 38,
+            reloadTime: 1.15,
+            projectileSpeed: 140,
+            splashRadius: 10,
+            isIndirect: true,
+            canTargetGround: true,
+            canTargetHeli: true,
+          };
+      const aimDist = Math.min(deckWeapon.range * 0.9, 175);
+      const tx = THREE.MathUtils.clamp(s.x + dirX * aimDist, -MAP_HALF_W + 4, MAP_HALF_W - 4);
+      const tz = THREE.MathUtils.clamp(s.z + dirZ * aimDist, -MAP_HALF_H + 4, MAP_HALF_H - 4);
+      let snapShip: SimShip | null = null;
+      let snapUnit: SimUnit | null = null;
+      for (const es of this.ships) {
+        if (es.side === 'PLAYER' || es.side === 'NEUTRAL' || es.hp <= 0) continue;
+        if (Math.hypot(es.x - tx, es.z - tz) < 34) {
+          snapShip = es;
+          break;
+        }
+      }
+      if (!snapShip) {
+        for (const eu of this.units) {
+          if (eu.faction === s.faction || eu.hp <= 0 || eu.isNeutralForeign) continue;
+          if (Math.hypot(eu.x - tx, eu.z - tz) < 26) {
+            snapUnit = eu;
+            break;
+          }
+        }
+      }
+      this.spawnRawProjectile(
+        s.uid,
+        s.faction,
+        s.x + Math.sin(s.yaw) * 7,
+        s.y + s.deckY + 2.5,
+        s.z + Math.cos(s.yaw) * 7,
+        snapShip ? snapShip.x : snapUnit ? snapUnit.x : tx,
+        snapShip ? snapShip.y + 3 : snapUnit ? snapUnit.y + 1.5 : groundHeightAt(tx, tz) + 0.8,
+        snapShip ? snapShip.z : snapUnit ? snapUnit.z : tz,
+        snapUnit?.uid ?? null,
+        snapShip?.uid ?? null,
+        deckWeapon,
+        0x60a5fa,
+      );
+      s.inCombatTimer = 5.5;
+      tacticalAudio.playCannon(true);
+    }
+    this.emitHud();
+  }
+
+  private updateShips(dt: number) {
+    const navalWeapon: WeaponSpec = {
+      name: 'Naval 127mm / Missile Battery',
+      range: 215,
+      damage: 78,
+      ap: 16,
+      suppression: 32,
+      reloadTime: 2.6,
+      projectileSpeed: 118,
+      splashRadius: 9,
+      isIndirect: true,
+      canTargetGround: true,
+      canTargetHeli: false,
+    };
+
+    for (let i = this.ships.length - 1; i >= 0; i--) {
+      const s = this.ships[i];
+      if (s.hp <= 0) {
+        this.spawnExplosion(s.x, s.y + 3.5, s.z, true);
+        tacticalAudio.playExplosion(true);
+        if (this.tps?.active && this.tps.entityType === 'SHIP' && this.tps.entityId === s.uid) {
+          this.exitThirdPerson();
+        }
+        this.scene.remove(s.group);
+        s.proxyMesh.geometry.dispose();
+        (s.proxyMesh.material as THREE.Material).dispose();
+        s.selectionRing.geometry.dispose();
+        (s.selectionRing.material as THREE.Material).dispose();
+        this.shipById.delete(s.uid);
+        if (this.selectedShipId === s.uid) this.selectedShipId = null;
+        this.ships.splice(i, 1);
+        continue;
+      }
+
+      s.primaryCooldown = Math.max(0, s.primaryCooldown - dt);
+      s.secondaryCooldown = Math.max(0, s.secondaryCooldown - dt);
+      s.inCombatTimer = Math.max(0, s.inCombatTimer - dt);
+      s.revealedTimer = Math.max(0, s.revealedTimer - dt);
+
+      const helmControlled =
+        this.tps?.active &&
+        this.tps.entityType === 'SHIP' &&
+        this.tps.entityId === s.uid &&
+        this.tps.mode === 'WARSHIP_HELM';
+
+      if (!helmControlled && s.hasMoveOrder) {
+        const dx = s.targetX - s.x;
+        const dz = s.targetZ - s.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 8) {
+          s.hasMoveOrder = false;
+        } else {
+          const desiredYaw = Math.atan2(dx, dz);
+          s.yaw = lerpAngle(s.yaw, desiredYaw, Math.min(1, dt * 1.4));
+          const candX = THREE.MathUtils.clamp(s.x + (dx / d) * s.speed * dt, -MAP_HALF_W + 18, MAP_HALF_W - 18);
+          const candZ = THREE.MathUtils.clamp(s.z + (dz / d) * s.speed * dt, -MAP_HALF_H + 18, MAP_HALF_H - 18);
+          if (isInSeaWater(candX, candZ)) {
+            s.x = candX;
+            s.z = candZ;
+          } else {
+            s.hasMoveOrder = false;
+          }
+        }
+      }
+
+      s.y = -1.1 + Math.sin(this.animTime * 1.8 + s.phase) * 0.35;
+      s.group.position.set(s.x, s.y, s.z);
+      s.group.rotation.y = s.yaw;
+
+      const scouted = s.side === 'PLAYER' || this.isPointScouted(s.x, s.z) || s.revealedTimer > 0;
+      s.group.visible = scouted;
+      if (s.side === 'PLAYER') {
+        this.revealFogAround(s.x, s.z, 210);
+      }
+
+      if (s.side === 'NEUTRAL' || helmControlled || (this.strategicCtx && !this.strategicCtx.isAtWar)) continue;
+
+      if (s.primaryCooldown <= 0 && s.ammo > 0) {
+        let tgtShip: SimShip | null = null;
+        let bestDist = s.range;
+        for (const other of this.ships) {
+          if (other.hp <= 0 || other.side === 'NEUTRAL' || other.side === s.side) continue;
+          const d = Math.hypot(other.x - s.x, other.z - s.z);
+          if (d < bestDist) {
+            bestDist = d;
+            tgtShip = other;
+          }
+        }
+        let tgtUnit: SimUnit | null = null;
+        if (!tgtShip) {
+          let bestUDist = s.range * 0.85;
+          for (const u of this.units) {
+            if (u.hp <= 0 || u.isNeutralForeign || u.faction === s.faction || u.spec.isHelicopter) continue;
+            const d = Math.hypot(u.x - s.x, u.z - s.z);
+            if (d < bestUDist) {
+              bestUDist = d;
+              tgtUnit = u;
+            }
+          }
+        }
+
+        if (tgtShip || tgtUnit) {
+          s.primaryCooldown = navalWeapon.reloadTime;
+          s.ammo--;
+          s.inCombatTimer = 5.5;
+          if (tgtShip) {
+            tgtShip.inCombatTimer = Math.max(tgtShip.inCombatTimer, 5.5);
+            tgtShip.revealedTimer = 5.0;
+          }
+          const tx = tgtShip ? tgtShip.x : tgtUnit!.x;
+          const ty = tgtShip ? tgtShip.y + 3.0 : tgtUnit!.y + 1.2;
+          const tz = tgtShip ? tgtShip.z : tgtUnit!.z;
+          this.spawnRawProjectile(
+            s.uid,
+            s.faction,
+            s.x,
+            s.y + s.deckY + 2.4,
+            s.z,
+            tx,
+            ty,
+            tz,
+            tgtUnit?.uid ?? null,
+            tgtShip?.uid ?? null,
+            navalWeapon,
+            s.side === 'PLAYER' ? 0x60a5fa : 0xf87171,
+          );
+          tacticalAudio.playCannon(true);
+        }
+      }
+    }
+  }
+
+  private spawnRawProjectile(
+    shooterId: string | null,
+    faction: Faction,
+    sx: number,
+    sy: number,
+    sz: number,
+    tx: number,
+    ty: number,
+    tz: number,
+    targetUnitId: string | null,
+    targetShipId: string | null,
+    weapon: WeaponSpec,
+    colorHex: number,
+  ) {
+    const cap = Math.min(this.projectiles.length, this.budgets.rtsMaxProjectiles);
+    let slot: Projectile | null = null;
+    for (let i = 0; i < cap; i++) {
+      if (!this.projectiles[i].active) {
+        slot = this.projectiles[i];
+        break;
+      }
+    }
+    if (!slot) return;
+
+    const dx = tx - sx;
+    const dz = tz - sz;
+    const dist = Math.max(1, Math.hypot(dx, dz));
+    const flightTime = dist / weapon.projectileSpeed;
+
+    slot.active = true;
+    slot.shooterId = shooterId;
+    slot.faction = faction;
+    slot.x = sx;
+    slot.y = sy;
+    slot.z = sz;
+    slot.targetX = tx;
+    slot.targetZ = tz;
+    slot.targetUnitId = targetUnitId;
+    slot.targetShipId = targetShipId;
+    slot.weapon = weapon;
+    slot.isGuided = Boolean(weapon.isGuided);
+    slot.isIndirect = Boolean(weapon.isIndirect);
+    slot.life = 0;
+    slot.maxLife = Math.max(0.15, flightTime * (weapon.isIndirect ? 1.4 : 1.05));
+
+    if (weapon.isIndirect) {
+      const arcTime = slot.maxLife;
+      slot.vx = dx / arcTime;
+      slot.vz = dz / arcTime;
+      slot.vy = (ty - sy + 0.5 * 52 * arcTime * arcTime) / arcTime;
+    } else {
+      slot.vx = (dx / dist) * weapon.projectileSpeed;
+      slot.vy = (ty - sy) / Math.max(0.08, flightTime);
+      slot.vz = (dz / dist) * weapon.projectileSpeed;
+    }
+
+    slot.colorHex = colorHex;
+    slot.sx = weapon.isGuided ? 1.6 : 1.1;
+    slot.sy = weapon.isGuided ? 1.6 : 1.1;
+    slot.sz = weapon.isIndirect ? 2.4 : 1.5;
+    this.spawnMuzzleFlash(sx, sy, sz);
+  }
+
   private fireProjectile(
     shooter: SimUnit,
     target: SimUnit | null,
     tx: number,
     tz: number,
     weapon: WeaponSpec,
+    targetShipId: string | null = null,
   ) {
     const cap = Math.min(this.projectiles.length, this.budgets.rtsMaxProjectiles);
     let slot: Projectile | null = null;
@@ -2744,6 +3807,7 @@ export class WarnoEngine {
     slot.targetX = tx;
     slot.targetZ = tz;
     slot.targetUnitId = target ? target.uid : null;
+    slot.targetShipId = targetShipId;
     slot.weapon = weapon;
     slot.isGuided = Boolean(weapon.isGuided);
     slot.isIndirect = Boolean(weapon.isIndirect);
@@ -2792,6 +3856,17 @@ export class WarnoEngine {
           p.targetX = tgt.x;
           p.targetZ = tgt.z;
         }
+      } else if (p.isGuided && p.targetShipId) {
+        const ts = this.shipById.get(p.targetShipId);
+        if (ts && ts.hp > 0) {
+          const ty = ts.y + 3.0;
+          _v3A.set(ts.x - p.x, ty - p.y, ts.z - p.z).normalize();
+          p.vx = _v3A.x * p.weapon.projectileSpeed;
+          p.vy = _v3A.y * p.weapon.projectileSpeed;
+          p.vz = _v3A.z * p.weapon.projectileSpeed;
+          p.targetX = ts.x;
+          p.targetZ = ts.z;
+        }
       }
 
       if (p.isIndirect) p.vy -= 52 * dt;
@@ -2810,6 +3885,14 @@ export class WarnoEngine {
           const dy = ty - p.y;
           const dz = t.z - p.z;
           hitTarget = dx * dx + dy * dy + dz * dz < 2.8 * 2.8;
+        }
+      } else if (p.targetShipId) {
+        const ts = this.shipById.get(p.targetShipId);
+        if (ts && ts.hp > 0) {
+          const dx = ts.x - p.x;
+          const dy = ts.y + 3.0 - p.y;
+          const dz = ts.z - p.z;
+          hitTarget = dx * dx + dy * dy + dz * dz < 8.0 * 8.0;
         }
       }
 
@@ -2846,6 +3929,19 @@ export class WarnoEngine {
 
     this.spawnExplosion(impactX, impactY, impactZ, isHeavy);
     if (p.weapon.isIndirect && this.phase === 'PLAYING') tacticalAudio.playExplosion(true);
+
+    // Damage any enemy ships caught in impact or targeted
+    for (const s of this.ships) {
+      if (s.hp <= 0 || s.side === 'NEUTRAL' || s.uid === p.shooterId || s.faction === p.faction) continue;
+      const dx = s.x - impactX;
+      const dz = s.z - impactZ;
+      const hitRad = Math.max(s.deckHalfLen + 4, p.weapon.splashRadius + 8);
+      if (dx * dx + dz * dz <= hitRad * hitRad) {
+        s.hp -= p.weapon.damage;
+        s.inCombatTimer = 6.0;
+        s.revealedTimer = 6.0;
+      }
+    }
 
     if (p.weapon.splashRadius > 0.5) {
       const rSq = p.weapon.splashRadius * p.weapon.splashRadius;
@@ -3238,6 +4334,22 @@ export class WarnoEngine {
     return null;
   }
 
+  private pickShipAtScreen(clientX: number, clientY: number): SimShip | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _mouseNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _mouseNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(_mouseNdc, this.camera);
+    this.raycaster.layers.set(1);
+    const proxies = this.ships.filter((s) => s.group.visible && s.hp > 0).map((s) => s.proxyMesh);
+    const hits = this.raycaster.intersectObjects(proxies, false);
+    this.raycaster.layers.set(0);
+    if (hits.length > 0) {
+      const uid = hits[0].object.userData.shipUid as string;
+      return this.shipById.get(uid) ?? null;
+    }
+    return null;
+  }
+
   private bindEvents() {
     const el = this.renderer.domElement;
 
@@ -3259,7 +4371,27 @@ export class WarnoEngine {
       this.keysHeld.add(e.code);
       if (this.phase !== 'PLAYING') return;
 
-      if (e.code === 'Space') {
+      if (this.tps?.active) {
+        if (e.code === 'Escape' || e.code === 'KeyV') {
+          e.preventDefault();
+          this.exitThirdPerson();
+        } else if (e.code === 'KeyE' && this.tps.entityType === 'SHIP') {
+          e.preventDefault();
+          this.toggleWarshipStation();
+        } else if (e.code === 'Space' && this.tps.mode !== 'MARINE_DECK' && this.tps.mode !== 'HELICOPTER') {
+          e.preventDefault();
+          this.fireThirdPersonWeapon(false);
+        } else if (e.code === 'KeyF') {
+          e.preventDefault();
+          this.fireThirdPersonWeapon(true);
+        }
+        return;
+      }
+
+      if (e.code === 'KeyV') {
+        e.preventDefault();
+        this.enterThirdPerson();
+      } else if (e.code === 'Space') {
         e.preventDefault();
         this.togglePause();
       } else if (e.code === 'KeyA' && !e.ctrlKey && !e.metaKey) {
@@ -3308,7 +4440,19 @@ export class WarnoEngine {
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
     const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
       if (this.phase !== 'PLAYING') return;
+
+      if (this.tps?.active) {
+        if (e.button === 0) {
+          this.isPanningDrag = true;
+          this.lastPointer = { x: e.clientX, y: e.clientY };
+          this.boxStart = { x: e.clientX, y: e.clientY };
+        } else if (e.button === 2) {
+          this.fireThirdPersonWeapon(true);
+        }
+        return;
+      }
 
       if (e.button === 1 || (e.button === 0 && e.altKey)) {
         this.isPanningDrag = true;
@@ -3351,13 +4495,34 @@ export class WarnoEngine {
         }
         const groundPt = this.screenToGround(e.clientX, e.clientY);
         if (groundPt) {
+          if (this.selectedShipId) {
+            const ship = this.shipById.get(this.selectedShipId);
+            if (ship && ship.side === 'PLAYER' && isInSeaWater(groundPt.x, groundPt.z)) {
+              ship.targetX = THREE.MathUtils.clamp(groundPt.x, -MAP_HALF_W + 18, MAP_HALF_W - 18);
+              ship.targetZ = THREE.MathUtils.clamp(groundPt.z, -MAP_HALF_H + 18, MAP_HALF_H - 18);
+              ship.hasMoveOrder = true;
+              tacticalAudio.playOrderAck();
+              this.emitHud();
+              return;
+            }
+          }
           this.issueOrderAt(groundPt.x, groundPt.z, e.shiftKey ? 'ATTACK_MOVE' : 'DEFAULT');
         }
       }
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
       if (this.phase !== 'PLAYING') return;
+
+      if (this.tps?.active && this.isPanningDrag) {
+        const dx = e.clientX - this.lastPointer.x;
+        const dy = e.clientY - this.lastPointer.y;
+        this.lastPointer = { x: e.clientX, y: e.clientY };
+        this.tps.aimYaw -= dx * 0.0055;
+        this.tps.aimPitch = THREE.MathUtils.clamp(this.tps.aimPitch - dy * 0.0045, -0.55, 0.35);
+        return;
+      }
 
       if (this.isPanningDrag) {
         const dx = e.clientX - this.lastPointer.x;
@@ -3401,6 +4566,15 @@ export class WarnoEngine {
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      if (this.tps?.active) {
+        const moved = Math.hypot(e.clientX - this.boxStart.x, e.clientY - this.boxStart.y);
+        if (this.isPanningDrag) this.isPanningDrag = false;
+        if (e.button === 0 && moved < 6) {
+          this.fireThirdPersonWeapon(false);
+        }
+        return;
+      }
       if (this.isPanningDrag) this.isPanningDrag = false;
       if (this.isDraggingBox && e.button === 0) {
         this.isDraggingBox = false;
@@ -3410,10 +4584,15 @@ export class WarnoEngine {
         const h = Math.abs(e.clientY - this.boxStart.y);
         if (w < 6 && h < 6) {
           const picked = this.pickUnitAtScreen(e.clientX, e.clientY);
+          const pickedShip = !picked ? this.pickShipAtScreen(e.clientX, e.clientY) : null;
           if (!e.shiftKey) this.clearSelection();
           if (picked && picked.faction === this.playerFaction && !picked.isNeutralForeign) {
             this.selectedUnitIds.add(picked.uid);
             picked.visual.selectionRing.visible = true;
+            tacticalAudio.playOrderAck();
+          } else if (pickedShip) {
+            this.selectedShipId = pickedShip.uid;
+            pickedShip.selectionRing.visible = true;
             tacticalAudio.playOrderAck();
           }
         } else {
@@ -3445,6 +4624,17 @@ export class WarnoEngine {
       if (this.phase !== 'PLAYING' || this.isZoomingOut) return;
       e.preventDefault();
       this.diveTargetDistance = null;
+      if (this.tps?.active) {
+        if (e.deltaY > 0 && this.tps.camDist >= 29) {
+          this.exitThirdPerson();
+          return;
+        }
+        this.tps.camDist = THREE.MathUtils.clamp(this.tps.camDist + e.deltaY * 0.025, 5, 32);
+        return;
+      }
+      if (e.deltaY < 0 && this.camDistance <= 27) {
+        if (this.enterThirdPerson()) return;
+      }
       if (this.strategicCtx && e.deltaY > 0 && this.camDistance >= 425) {
         this.requestExitToStrategic();
         return;
@@ -3456,14 +4646,29 @@ export class WarnoEngine {
 
     const onTouchStart = (e: TouchEvent) => {
       if (this.phase !== 'PLAYING') return;
-      if (e.touches.length === 2) {
+      if (e.touches.length >= 2) {
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         this.pinchPrevDist = Math.hypot(dx, dy);
         this.touchPanLast = null;
+        this.activeTouchStart = null;
+        this.touchPinchCancelled = true;
+        this.onSelectionBox(null);
       } else if (e.touches.length === 1) {
         this.pinchPrevDist = null;
-        this.touchPanLast = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        this.touchPinchCancelled = false;
+        const t0 = e.touches[0];
+        this.touchPanLast = { x: t0.clientX, y: t0.clientY };
+        const shouldBox = this.touchMode === 'select' && this.cursorMode === 'DEFAULT';
+        this.activeTouchStart = {
+          x: t0.clientX,
+          y: t0.clientY,
+          moved: false,
+          boxDragging: shouldBox,
+        };
+        if (shouldBox) {
+          this.boxStart = { x: t0.clientX, y: t0.clientY };
+        }
       }
     };
 
@@ -3484,23 +4689,117 @@ export class WarnoEngine {
         this.camDistance = THREE.MathUtils.clamp(this.camDistance + delta * 1.15, 26, 450);
         const t = (this.camDistance - 26) / (450 - 26);
         this.camPitch = THREE.MathUtils.lerp(0.48, 1.12, t);
-      } else if (e.touches.length === 1 && this.touchPanLast) {
-        const dx = e.touches[0].clientX - this.touchPanLast.x;
-        const dy = e.touches[0].clientY - this.touchPanLast.y;
-        this.touchPanLast = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-        const factor = this.camDistance * 0.0018;
-        const fx = -Math.sin(this.camYaw);
-        const fz = -Math.cos(this.camYaw);
-        const rx = Math.cos(this.camYaw);
-        const rz = -Math.sin(this.camYaw);
-        this.camTarget.x -= (rx * dx - fx * dy) * factor;
-        this.camTarget.z -= (rz * dx - fz * dy) * factor;
+      } else if (e.touches.length === 1 && !this.touchPinchCancelled && this.activeTouchStart) {
+        const t0 = e.touches[0];
+        const totalDist = Math.hypot(t0.clientX - this.activeTouchStart.x, t0.clientY - this.activeTouchStart.y);
+        if (totalDist > 8) {
+          this.activeTouchStart.moved = true;
+        }
+
+        if (this.activeTouchStart.boxDragging) {
+          if (this.activeTouchStart.moved) {
+            e.preventDefault();
+            const minX = Math.min(this.boxStart.x, t0.clientX);
+            const minY = Math.min(this.boxStart.y, t0.clientY);
+            const w = Math.abs(t0.clientX - this.boxStart.x);
+            const h = Math.abs(t0.clientY - this.boxStart.y);
+            this.onSelectionBox({ x: minX, y: minY, w, h });
+          }
+        } else if (this.touchPanLast && this.activeTouchStart.moved) {
+          e.preventDefault();
+          const dx = t0.clientX - this.touchPanLast.x;
+          const dy = t0.clientY - this.touchPanLast.y;
+          const factor = this.camDistance * 0.0018;
+          const fx = -Math.sin(this.camYaw);
+          const fz = -Math.cos(this.camYaw);
+          const rx = Math.cos(this.camYaw);
+          const rz = -Math.sin(this.camYaw);
+          this.camTarget.x -= (rx * dx - fx * dy) * factor;
+          this.camTarget.z -= (rz * dx - fz * dy) * factor;
+        }
+        this.touchPanLast = { x: t0.clientX, y: t0.clientY };
       }
     };
 
-    const onTouchEnd = () => {
-      this.pinchPrevDist = null;
-      this.touchPanLast = null;
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length === 0) {
+        this.pinchPrevDist = null;
+        this.touchPanLast = null;
+        if (this.activeTouchStart && !this.touchPinchCancelled) {
+          const st = this.activeTouchStart;
+          const ct = e.changedTouches[0];
+          this.onSelectionBox(null);
+          if (ct) {
+            if (st.boxDragging && st.moved) {
+              const minX = Math.min(this.boxStart.x, ct.clientX);
+              const maxX = Math.max(this.boxStart.x, ct.clientX);
+              const minY = Math.min(this.boxStart.y, ct.clientY);
+              const maxY = Math.max(this.boxStart.y, ct.clientY);
+              this.clearSelection();
+              const rect = el.getBoundingClientRect();
+              let anyPicked = false;
+              for (const u of this.units) {
+                if (u.faction !== this.playerFaction || u.isNeutralForeign) continue;
+                _v3B.set(u.x, u.y + (u.spec.isHelicopter ? 13.8 : 1.1), u.z).project(this.camera);
+                const sx = ((_v3B.x + 1) / 2) * rect.width + rect.left;
+                const sy = ((-_v3B.y + 1) / 2) * rect.height + rect.top;
+                if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) {
+                  this.selectedUnitIds.add(u.uid);
+                  u.visual.selectionRing.visible = true;
+                  anyPicked = true;
+                }
+              }
+              if (anyPicked) tacticalAudio.playOrderAck();
+              this.emitHud();
+            } else if (!st.moved) {
+              const picked = this.pickUnitAtScreen(ct.clientX, ct.clientY);
+              const hitFriendly = Boolean(
+                picked && picked.faction === this.playerFaction && !picked.isNeutralForeign,
+              );
+              const hitEnemy = Boolean(picked && picked.faction !== this.playerFaction);
+              const groundPt = this.screenToGround(ct.clientX, ct.clientY);
+              const action = resolveSingleTouchTapAction({
+                touchMode: this.touchMode,
+                cursorMode: this.cursorMode,
+                hasDeploySpec: Boolean(this.activeDeploySpecId),
+                hasSelectedUnits: this.selectedUnitIds.size > 0,
+                hitFriendlyUnit: hitFriendly,
+                hitEnemyUnit: hitEnemy,
+              });
+
+              if (action === 'DEPLOY' && groundPt) {
+                this.handleDeployClick(groundPt.x, groundPt.z);
+              } else if (action === 'CURSOR_ORDER' && groundPt) {
+                this.issueOrderAt(groundPt.x, groundPt.z, this.cursorMode);
+                this.cursorMode = 'DEFAULT';
+                this.emitHud();
+              } else if (action === 'SELECT_UNIT' && picked) {
+                this.clearSelection();
+                this.selectedUnitIds.add(picked.uid);
+                picked.visual.selectionRing.visible = true;
+                tacticalAudio.playOrderAck();
+                this.emitHud();
+              } else if (action === 'ATTACK_UNIT' && picked) {
+                this.issueAttackTargetOrder(picked);
+                this.emitHud();
+              } else if (action === 'MOVE_ORDER' && groundPt) {
+                this.issueOrderAt(groundPt.x, groundPt.z, 'DEFAULT');
+                this.emitHud();
+              } else if (action === 'ATTACK_MOVE_ORDER' && groundPt) {
+                this.issueOrderAt(groundPt.x, groundPt.z, 'ATTACK_MOVE');
+                this.emitHud();
+              } else {
+                this.clearSelection();
+                this.emitHud();
+              }
+            }
+          }
+        } else {
+          this.onSelectionBox(null);
+        }
+        this.activeTouchStart = null;
+        this.touchPinchCancelled = false;
+      }
     };
 
     const onContextLost = (e: Event) => e.preventDefault();
@@ -3712,6 +5011,26 @@ export class WarnoEngine {
       count++;
     }
 
+    for (const s of this.ships) {
+      if (!s.group.visible) continue;
+      _v3A.set(s.x, s.y + s.deckY + 6.5, s.z).project(this.camera);
+      const sx = ((_v3A.x + 1) / 2) * w;
+      const sy = ((-_v3A.y + 1) / 2) * h;
+      const visible =
+        _v3A.z < 1 && _v3A.z > -1 && sx > -100 && sx < w + 100 && sy > -100 && sy < h + 100;
+      let item = this.fastLabelScratch[count];
+      if (!item) {
+        item = { id: '', screenX: 0, screenY: 0, visible: false, kind: 'NAVY' };
+        this.fastLabelScratch[count] = item;
+      }
+      item.id = `ship_${s.uid}`;
+      item.screenX = sx;
+      item.screenY = sy;
+      item.visible = visible;
+      item.kind = 'NAVY';
+      count++;
+    }
+
     this.fastLabelScratch.length = count;
     this.onSyncWorldLabels(this.fastLabelScratch);
   }
@@ -3737,6 +5056,10 @@ export class WarnoEngine {
         title: sec.name.toUpperCase(),
         sub: sec.subtitle,
         faction: sec.owner,
+        ownerCountryId: sec.ownerCountryId,
+        ownerCountryName: sec.ownerCountryName,
+        ownerShortCode: sec.ownerShortCode,
+        colorRgb: sec.colorRgb,
       });
     }
 
@@ -3754,6 +5077,8 @@ export class WarnoEngine {
           faction: u.isNeutralForeign ? 'NEUTRAL' : u.faction,
           category: u.spec.category,
           selected: isSelected,
+          countryId: u.countryId,
+          colorRgb: u.colorRgb,
         });
 
         if (this.phase === 'PLAYING') {
@@ -3779,7 +5104,11 @@ export class WarnoEngine {
               selected: isSelected,
               isCommand: Boolean(u.spec.isCommand),
               supplyCut: u.supplyCut,
+              countryId: u.countryId,
+              countryName: u.countryName,
               countryShortCode: u.countryShortCode,
+              colorRgb: u.colorRgb,
+              gsDivisionLabel: u.gsDivisionLabel,
               isNeutralForeign: u.isNeutralForeign,
             });
           }
@@ -3813,7 +5142,121 @@ export class WarnoEngine {
           kills: u.kills,
           x: u.x,
           z: u.z,
+          countryId: u.countryId,
+          countryName: u.countryName,
+          countryShortCode: u.countryShortCode,
+          colorRgb: u.colorRgb,
+          gsDivisionLabel: u.gsDivisionLabel,
         });
+      }
+    }
+
+    let selectedNavySummary: HudSnapshot['selectedNavySummary'] = null;
+    for (const s of this.ships) {
+      if (s.hp <= 0 || !s.group.visible) continue;
+      const isSelected = this.selectedShipId === s.uid;
+      minimapBlips.push({
+        x: s.x,
+        z: s.z,
+        faction: s.side === 'NEUTRAL' ? 'NEUTRAL' : s.faction,
+        category: 'REC',
+        selected: isSelected,
+        countryId: s.data.countryId,
+      });
+      if (this.phase === 'PLAYING') {
+        _v3A.set(s.x, s.y + s.deckY + 6.5, s.z).project(this.camera);
+        const sx = ((_v3A.x + 1) / 2) * w;
+        const sy = ((-_v3A.y + 1) / 2) * h;
+        const inScreen =
+          _v3A.z < 1 && _v3A.z > -1 && sx > -100 && sx < w + 100 && sy > -100 && sy < h + 100;
+        if (inScreen) {
+          worldLabels.push({
+            id: `ship_${s.uid}`,
+            screenX: sx,
+            screenY: sy,
+            visible: true,
+            kind: 'NAVY',
+            title: s.data.name,
+            sub: `${s.data.flagshipClass} ×${s.data.shipCount}`,
+            faction: s.side === 'NEUTRAL' ? 'NEUTRAL' : s.faction,
+            hpRatio: Math.max(0, s.hp / s.maxHp),
+            selected: isSelected,
+            inCombat: s.inCombatTimer > 0,
+            isSubmarine: s.data.isSubmarine,
+            shipCount: s.data.shipCount,
+            countryId: s.data.countryId,
+          });
+        }
+      }
+      if (isSelected) {
+        selectedNavySummary = {
+          id: s.uid,
+          name: s.data.name,
+          flagshipClass: s.data.flagshipClass,
+          shipCount: s.data.shipCount,
+          hp: Math.ceil(s.hp),
+          maxHp: s.maxHp,
+          side: s.side,
+          inCombat: s.inCombatTimer > 0,
+          isSubmarine: s.data.isSubmarine,
+          x: s.x,
+          z: s.z,
+        };
+      }
+    }
+
+    let thirdPerson: HudSnapshot['thirdPerson'] = null;
+    if (this.tps?.active) {
+      if (this.tps.entityType === 'UNIT') {
+        const u = this.unitById.get(this.tps.entityId);
+        if (u && u.hp > 0) {
+          thirdPerson = {
+            active: true,
+            mode: this.tps.mode,
+            entityId: u.uid,
+            entityName: u.spec.name,
+            hp: Math.ceil(u.hp),
+            maxHp: u.spec.maxHp,
+            ammo: Math.floor(u.ammo),
+            maxAmmo: u.spec.maxAmmo,
+            altitude: this.tps.mode === 'HELICOPTER' ? Math.round(this.tps.heliAlt * 10) / 10 : undefined,
+            speedKph: this.tps.speedKph,
+            weaponCooldownRatio: u.spec.primaryWeapon
+              ? THREE.MathUtils.clamp(u.primaryCooldown / Math.max(0.2, u.spec.primaryWeapon.reloadTime), 0, 1)
+              : 0,
+          };
+        }
+      } else {
+        const s = this.shipById.get(this.tps.entityId);
+        if (s && s.hp > 0) {
+          thirdPerson = {
+            active: true,
+            mode: this.tps.mode,
+            entityId: s.uid,
+            entityName:
+              this.tps.mode === 'MARINE_DECK' ? `USMC Marine · ${s.data.name}` : `${s.data.name} (${s.data.flagshipClass})`,
+            hp: Math.ceil(s.hp),
+            maxHp: s.maxHp,
+            ammo: this.tps.mode === 'MARINE_DECK' ? this.tps.marineAmmo : s.ammo,
+            maxAmmo: this.tps.mode === 'MARINE_DECK' ? 60 : s.maxAmmo,
+            speedKph: this.tps.speedKph,
+            weaponCooldownRatio:
+              this.tps.mode === 'MARINE_DECK'
+                ? THREE.MathUtils.clamp(this.tps.marineCooldown / 1.4, 0, 1)
+                : THREE.MathUtils.clamp(s.primaryCooldown / 1.8, 0, 1),
+            canManDeckGun: true,
+            inCombat: s.inCombatTimer > 0,
+          };
+        }
+      }
+    }
+
+    let gsDateLabel = this.strategicCtx?.gsDateLabel;
+    if (gsDateLabel && this.gsDaysOffset > 0) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(gsDateLabel);
+      if (m) {
+        const dtMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + this.gsDaysOffset);
+        gsDateLabel = new Date(dtMs).toISOString().slice(0, 10);
       }
     }
 
@@ -3855,13 +5298,19 @@ export class WarnoEngine {
       camDistance: Math.round(this.camDistance),
       zoomOutEscapeProgress: this.zoomOutProgress,
       localSolarHour: Math.round(((this.sunPhase * 24 + 6) % 24) * 10) / 10,
+      gsDateLabel,
       biomeLabel: this.strategicCtx?.dominantBiome?.toUpperCase() ?? 'PLAINS',
       fogCoveragePct: this.fogCoveragePct,
+      touchMode: this.touchMode,
+      selectedNavySummary,
+      thirdPerson,
     });
   }
 
   public dispose() {
     this.destroyed = true;
+    this.exitThirdPerson(true);
+    this.clearShips();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.unbindEvents();

@@ -1,26 +1,37 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Anchor,
+  Building2,
   ChevronDown,
   ChevronUp,
   Crosshair,
   Eye,
   Flame,
+  Gamepad2,
   Globe2,
+  Hand,
   Lock,
   Map as MapIcon,
   Moon,
+  MousePointer2,
+  Navigation,
   Pause,
   Play,
   RotateCcw,
   Shield,
+  Sliders,
+  Smartphone,
   Sun,
+  Swords,
   Trees,
   Volume2,
   VolumeX,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { WarnoEngine } from '../game/engine';
-import { FastLabelPosition, HudSnapshot, SectorState, UnitCategory } from '../game/types';
+import { FastLabelPosition, HudSnapshot, RtsTouchMode, SectorState, UnitCategory } from '../game/types';
 import { CATEGORY_LABELS, getDeckForFaction } from '../game/unitsCatalog';
 import { NatoSymbol } from './NatoSymbol';
 import { TacticalMinimap } from './TacticalMinimap';
@@ -45,6 +56,10 @@ interface BattleHudProps {
   engine: WarnoEngine | null;
   selectionBox: { x: number; y: number; w: number; h: number } | null;
   labelSyncHandlerRef: React.MutableRefObject<((items: FastLabelPosition[]) => void) | null>;
+  androidMode?: boolean;
+  activePresetId?: string;
+  onToggleAndroidMode?: () => void;
+  onOpenPerformance?: () => void;
   onRequestExitToGs?: () => void;
 }
 
@@ -101,6 +116,10 @@ export const BattleHud: React.FC<BattleHudProps> = ({
   engine,
   selectionBox,
   labelSyncHandlerRef,
+  androidMode = false,
+  activePresetId,
+  onToggleAndroidMode,
+  onOpenPerformance,
   onRequestExitToGs,
 }) => {
   const [dockOpen, setDockOpen] = useState(true);
@@ -219,13 +238,30 @@ export const BattleHud: React.FC<BattleHudProps> = ({
             const isPlayerOwner = !isUsaBase && lbl.faction === hud.playerFaction;
             const isEnemyOwner =
               !isUsaBase && ctx.isAtWar && lbl.faction !== 'NEUTRAL' && lbl.faction !== hud.playerFaction;
+            const sectorRgb = lbl.colorRgb ? liftCountryRgb(lbl.colorRgb) : null;
             const customBorder = isUsaBase
               ? '#60a5fa'
-              : isPlayerOwner
-                ? pCss
-                : isEnemyOwner
-                  ? eCss
-                  : 'rgba(203, 213, 225, 0.45)';
+              : sectorRgb
+                ? `rgb(${sectorRgb[0]}, ${sectorRgb[1]}, ${sectorRgb[2]})`
+                : isPlayerOwner
+                  ? pCss
+                  : isEnemyOwner
+                    ? eCss
+                    : 'rgba(203, 213, 225, 0.45)';
+            const sectorCountryObj =
+              lbl.ownerCountryId !== undefined
+                ? {
+                    id: lbl.ownerCountryId,
+                    name: lbl.ownerCountryName ?? lbl.ownerShortCode ?? '',
+                    colorRgb: lbl.colorRgb ?? (isPlayerOwner ? ctx.playerColorRgb : ctx.enemyColorRgb),
+                  }
+                : null;
+
+            const matchedSector = hud.sectors.find((s) => `sec_${s.id}` === lbl.id);
+            const canEnterCity =
+              isPlayerOwner &&
+              matchedSector?.kind === 'CITY' &&
+              Boolean(matchedSector.cityId);
 
             return (
               <div
@@ -245,15 +281,32 @@ export const BattleHud: React.FC<BattleHudProps> = ({
                     alt="USA"
                     className="w-4 h-2.5 object-cover rounded-[1px] border border-white/25 shrink-0"
                   />
+                ) : sectorCountryObj ? (
+                  <FlagSvg country={sectorCountryObj} className="w-4 h-2.5 shrink-0" />
                 ) : isPlayerOwner && pCountryObj ? (
-                  <FlagSvg country={pCountryObj} className="w-4 h-2.5" />
+                  <FlagSvg country={pCountryObj} className="w-4 h-2.5 shrink-0" />
                 ) : isEnemyOwner && eCountryObj ? (
-                  <FlagSvg country={eCountryObj} className="w-4 h-2.5" />
+                  <FlagSvg country={eCountryObj} className="w-4 h-2.5 shrink-0" />
                 ) : (
                   <span className="w-2 h-2 rounded-full bg-amber-300/75 border border-black/50 shrink-0" />
                 )}
                 <span className="font-bold tracking-wide">{lbl.title}</span>
                 {lbl.sub && <span className="text-slate-400 hidden md:inline">{lbl.sub}</span>}
+                {canEnterCity && matchedSector?.cityId && (
+                  <button
+                    type="button"
+                    data-testid={`rts-enter-city-${matchedSector.cityId}`}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      engine?.triggerOpenOwnedCity(matchedSector.cityId!);
+                    }}
+                    className="pointer-events-auto ml-1 px-1.5 py-0.5 rounded-[2px] bg-emerald-600/85 hover:bg-emerald-500 text-white text-[8px] font-bold uppercase tracking-wider flex items-center gap-0.5 cursor-pointer"
+                    title="Inspect Detailed 3D City & Management"
+                  >
+                    <Building2 className="w-2.5 h-2.5" />
+                    <span>City</span>
+                  </button>
+                )}
               </div>
             );
           }
@@ -289,10 +342,68 @@ export const BattleHud: React.FC<BattleHudProps> = ({
           );
         }
 
+        if (lbl.kind === 'NAVY') {
+          const isFriendlyNavy = lbl.faction === hud.playerFaction;
+          const navyHpPct = Math.round((lbl.hpRatio ?? 1) * 100);
+          const zoomedInOrSelected = Boolean(lbl.selected) || (hud.camDistance ?? 200) < 120;
+          const showCombatDots = Boolean(lbl.inCombat) || zoomedInOrSelected;
+          const shipId = lbl.id.replace(/^ship_/, '');
+          return (
+            <div
+              key={lbl.id}
+              ref={(el) => registerLabelEl(lbl.id, el)}
+              onClick={() => engine?.selectShipById(shipId)}
+              style={{
+                display: lbl.visible ? undefined : 'none',
+                transform: `translate3d(${lbl.screenX}px, ${lbl.screenY}px, 0) translate(-50%, -100%)`,
+                willChange: 'transform',
+              }}
+              className={`pointer-events-auto cursor-pointer absolute top-0 left-0 px-1.5 py-[3px] rounded-[2px] border shadow-md whitespace-nowrap font-mono-tabular ${
+                lbl.selected
+                  ? 'bg-amber-400/95 text-slate-950 border-amber-200'
+                  : isFriendlyNavy
+                    ? 'bg-[#081a2b]/92 text-sky-100 border-sky-400/75'
+                    : lbl.faction === 'NEUTRAL'
+                      ? 'bg-[#121821]/92 text-slate-200 border-amber-300/50'
+                      : 'bg-[#2a0e14]/92 text-red-100 border-red-400/75'
+              }`}
+            >
+              <div className="flex items-center gap-1 text-[9px] font-bold leading-none">
+                <Anchor className="w-3 h-3 shrink-0" />
+                <span>{lbl.title}</span>
+                {showCombatDots && (
+                  <span
+                    className={`px-1 py-[1px] rounded-[2px] text-[8px] tracking-wider ${
+                      lbl.inCombat
+                        ? 'bg-red-600 text-white animate-pulse'
+                        : 'bg-sky-500/30 text-sky-200'
+                    }`}
+                  >
+                    {lbl.inCombat ? 'Combat ...' : '...'}
+                  </span>
+                )}
+              </div>
+              {lbl.sub && (
+                <div className={`text-[8px] opacity-80 leading-tight mt-0.5`}>
+                  {lbl.sub}
+                </div>
+              )}
+              <div className="mt-[2px] w-full min-w-[64px] h-[3px] bg-black/70 overflow-hidden">
+                <div
+                  style={{ width: `${navyHpPct}%` }}
+                  className={`h-full ${isFriendlyNavy ? 'bg-sky-400' : 'bg-red-400'}`}
+                />
+              </div>
+            </div>
+          );
+        }
+
         const isNeutralForeign = lbl.isNeutralForeign || lbl.faction === 'NEUTRAL';
         const isFriendly = !isNeutralForeign && lbl.faction === hud.playerFaction;
         const factionKey = isNeutralForeign
-          ? 'NATO'
+          ? lbl.faction === 'PACT'
+            ? 'PACT'
+            : 'NATO'
           : ctx
             ? isFriendly
               ? 'NATO'
@@ -300,6 +411,16 @@ export const BattleHud: React.FC<BattleHudProps> = ({
             : lbl.faction === 'PACT'
               ? 'PACT'
               : 'NATO';
+        const unitRgb = lbl.colorRgb ? liftCountryRgb(lbl.colorRgb) : null;
+        const unitCss = unitRgb ? `rgb(${unitRgb[0]}, ${unitRgb[1]}, ${unitRgb[2]})` : undefined;
+        const unitFlagCountry =
+          lbl.countryId !== undefined
+            ? {
+                id: lbl.countryId,
+                name: lbl.countryName ?? lbl.countryShortCode ?? '',
+                colorRgb: lbl.colorRgb ?? ([148, 163, 184] as [number, number, number]),
+              }
+            : null;
         const badgeBg = lbl.selected
           ? 'bg-amber-400/95 text-slate-950 border-amber-200'
           : isNeutralForeign
@@ -320,16 +441,20 @@ export const BattleHud: React.FC<BattleHudProps> = ({
               willChange: 'transform',
               borderColor:
                 !lbl.selected && ctx
-                  ? isNeutralForeign
-                    ? 'rgba(251, 191, 36, 0.5)'
-                    : isFriendly
-                      ? pCss
-                      : eCss
+                  ? (unitCss ??
+                    (isNeutralForeign
+                      ? 'rgba(251, 191, 36, 0.5)'
+                      : isFriendly
+                        ? pCss
+                        : eCss))
                   : undefined,
             }}
             className={`absolute top-0 left-0 px-1.5 py-[2px] rounded-[2px] border ${badgeBg} shadow-sm whitespace-nowrap`}
           >
             <div className="flex items-center gap-1 text-[9px] font-mono-tabular leading-none font-semibold">
+              {unitFlagCountry && (
+                <FlagSvg country={unitFlagCountry} className="w-3.5 h-2.5 shrink-0" />
+              )}
               <NatoSymbol
                 category={lbl.category ?? 'INF'}
                 faction={factionKey}
@@ -342,7 +467,7 @@ export const BattleHud: React.FC<BattleHudProps> = ({
                   {lbl.countryShortCode}
                 </span>
               )}
-              <span>{lbl.title}</span>
+              <span>{lbl.gsDivisionLabel ? lbl.gsDivisionLabel : lbl.title}</span>
               {lbl.supplyCut && (
                 <span className="px-1 py-[1px] bg-red-600 text-white text-[8px] font-bold tracking-wider rounded-[1px]">
                   CUT
@@ -354,11 +479,12 @@ export const BattleHud: React.FC<BattleHudProps> = ({
                 style={{
                   width: `${hpPct}%`,
                   backgroundColor: ctx
-                    ? isNeutralForeign
-                      ? '#cbd5e1'
-                      : isFriendly
-                        ? pCss
-                        : eCss
+                    ? (unitCss ??
+                      (isNeutralForeign
+                        ? '#cbd5e1'
+                        : isFriendly
+                          ? pCss
+                          : eCss))
                     : undefined,
                 }}
                 className={`h-[1.5px] ${!ctx ? (isFriendly ? 'bg-sky-400' : 'bg-red-400') : ''}`}
@@ -431,34 +557,39 @@ export const BattleHud: React.FC<BattleHudProps> = ({
             )}
 
             {ctx && (
-              <div className="pl-2.5 border-l border-white/10 hidden md:block">
-                <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular font-bold text-sky-200 uppercase tracking-wider">
+              <div className="pl-2 border-l border-white/10">
+                <div className="hidden md:flex items-center gap-1.5 text-[10px] font-mono-tabular font-bold text-sky-200 uppercase tracking-wider">
                   {pCountryObj && <FlagSvg country={pCountryObj} className="w-4 h-2.5" />}
-                  <span>{ctx.sectorTitle}</span>
+                  <span className="truncate max-w-[200px]">{ctx.sectorTitle}</span>
                   {eCountryObj && <FlagSvg country={eCountryObj} className="w-4 h-2.5" />}
                 </div>
-                <div className="text-[10px] text-slate-400 truncate max-w-[240px] flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1 text-emerald-300">
-                    <Trees className="w-3 h-3" />
-                    {hud.biomeLabel ?? ctx.dominantBiome.toUpperCase()}
-                  </span>
-                  <span>·</span>
-                  <span className="inline-flex items-center gap-1 text-amber-200">
+                <div className="text-[9.5px] sm:text-[10px] text-slate-300 font-mono-tabular flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                  {(hud.gsDateLabel ?? ctx.gsDateLabel) && (
+                    <span className="text-sky-300 font-bold">
+                      {hud.gsDateLabel ?? ctx.gsDateLabel}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1 text-amber-200 font-semibold">
                     {isNightNow ? <Moon className="w-3 h-3 text-sky-300" /> : <Sun className="w-3 h-3 text-amber-300" />}
                     {formatSolarHour(hud.localSolarHour)}
                   </span>
+                  <span className="hidden md:inline text-slate-500">·</span>
+                  <span className="hidden md:inline-flex items-center gap-1 text-emerald-300">
+                    <Trees className="w-3 h-3" />
+                    {hud.biomeLabel ?? ctx.dominantBiome.toUpperCase()}
+                  </span>
                   {(hud.fogCoveragePct ?? 0) > 0 && (
                     <>
-                      <span>·</span>
-                      <span className={hud.fogCoveragePct! >= 95 ? 'text-amber-300 font-semibold' : 'text-slate-300'}>
-                        {hud.fogCoveragePct! >= 95 ? 'FULL FOG OF WAR' : `Fog ${hud.fogCoveragePct}%`}
+                      <span className="hidden sm:inline text-slate-500">·</span>
+                      <span className={`hidden sm:inline ${hud.fogCoveragePct! >= 95 ? 'text-amber-300 font-semibold' : 'text-slate-300'}`}>
+                        {hud.fogCoveragePct! >= 95 ? 'FULL FOG' : `Fog ${hud.fogCoveragePct}%`}
                       </span>
                     </>
                   )}
                   {ctx.landmarks.hasCoastline && (
                     <>
-                      <span>·</span>
-                      <span className="text-sky-300">COAST</span>
+                      <span className="hidden lg:inline text-slate-500">·</span>
+                      <span className="hidden lg:inline text-sky-300">COAST</span>
                     </>
                   )}
                 </div>
@@ -736,6 +867,40 @@ export const BattleHud: React.FC<BattleHudProps> = ({
           >
             <MapIcon className="w-3.5 h-3.5" />
           </button>
+          {onToggleAndroidMode && (
+            <button
+              type="button"
+              data-testid="rts-android-btn"
+              onClick={onToggleAndroidMode}
+              title={androidMode ? 'Android Touch Controls: ON' : 'Android Touch Controls: OFF'}
+              aria-label="Toggle RTS Android Touch Controls"
+              className={`min-w-[32px] min-h-[32px] sm:min-w-0 sm:min-h-0 px-1.5 py-1 rounded-xs border text-[10px] font-mono-tabular font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                androidMode
+                  ? 'bg-emerald-950/90 border-emerald-400 text-emerald-200'
+                  : 'border-white/15 text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">{androidMode ? 'Touch' : 'Touch'}</span>
+            </button>
+          )}
+          {onOpenPerformance && (
+            <button
+              type="button"
+              data-testid="rts-perf-btn"
+              onClick={onOpenPerformance}
+              title="Super Optimizer & Handheld Settings"
+              aria-label="Open Super Optimizer"
+              className="min-w-[32px] min-h-[32px] sm:min-w-0 sm:min-h-0 px-1.5 py-1 rounded-xs border border-amber-400/50 text-amber-300 hover:bg-white/10 text-[10px] font-mono-tabular font-bold flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Sliders className="w-3.5 h-3.5 shrink-0" />
+              {activePresetId && (
+                <span className="hidden lg:inline uppercase">
+                  {activePresetId === 'potato' ? 'A06' : activePresetId === 'super_fps' ? 'FPS' : activePresetId}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={triggerExitToGs}
@@ -774,7 +939,241 @@ export const BattleHud: React.FC<BattleHudProps> = ({
         />
       </div>
 
+      {/* Floating 3D RTS Android Touch Command Pad (visible strictly when Android Touch Mode is ON) */}
+      {androidMode && hud.phase === 'PLAYING' && (
+        <div
+          data-testid="rts-touch-pad"
+          className="fixed right-1.5 bottom-[170px] sm:bottom-[224px] sm:right-3 z-20 pointer-events-auto bg-[#0b1015]/95 border border-amber-400/55 rounded-sm p-1.5 flex flex-col gap-1 shadow-xl select-none"
+        >
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              data-testid="rts-touch-zoom-in"
+              onClick={() => engine?.zoomByFactor(0.78)}
+              className="w-11 h-11 flex items-center justify-center bg-[#0f1726] border border-slate-600 text-amber-300 hover:bg-slate-800 rounded-xs cursor-pointer"
+              title="RTS Touch Zoom In"
+              aria-label="RTS Touch Zoom In"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              data-testid="rts-touch-zoom-out"
+              onClick={() => engine?.zoomByFactor(1.28)}
+              className="w-11 h-11 flex items-center justify-center bg-[#0f1726] border border-slate-600 text-amber-300 hover:bg-slate-800 rounded-xs cursor-pointer"
+              title="RTS Touch Zoom Out"
+              aria-label="RTS Touch Zoom Out"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1">
+            {(
+              [
+                { mode: 'select', label: 'Select', Icon: MousePointer2, activeCls: 'bg-sky-950 border-sky-400 text-sky-200' },
+                { mode: 'pan', label: 'Pan', Icon: Hand, activeCls: 'bg-indigo-950 border-indigo-400 text-indigo-200' },
+                { mode: 'order', label: 'Order', Icon: Navigation, activeCls: 'bg-emerald-950 border-emerald-400 text-emerald-200' },
+                { mode: 'attack_move', label: 'Atk-Mv', Icon: Swords, activeCls: 'bg-orange-950 border-orange-400 text-orange-200' },
+              ] as Array<{ mode: RtsTouchMode; label: string; Icon: React.ComponentType<{ className?: string }>; activeCls: string }>
+            ).map(({ mode, label, Icon, activeCls }) => {
+              const active = (hud.touchMode ?? 'select') === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  data-testid={`rts-touch-mode-${mode}`}
+                  onClick={() => engine?.setTouchMode(mode)}
+                  className={`h-10 px-1.5 flex items-center justify-center gap-1 border rounded-xs text-[10px] font-mono-tabular font-bold uppercase cursor-pointer ${
+                    active ? activeCls : 'bg-[#0f1726] border-slate-600 text-slate-300 hover:border-slate-400'
+                  }`}
+                >
+                  <Icon className="w-3 h-3 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              data-testid="rts-touch-select-all"
+              onClick={() => engine?.selectAllPlayerUnits()}
+              className="flex-1 h-10 px-2 flex items-center justify-center bg-[#0f1726] border border-slate-600 text-slate-200 hover:border-amber-400 rounded-xs text-[10px] font-mono-tabular font-bold uppercase cursor-pointer"
+              title="Select All Friendly Units"
+            >
+              All
+            </button>
+            <button
+              type="button"
+              data-testid="rts-touch-halt-or-clear"
+              onClick={() =>
+                hud.selectedUnits.length > 0 ? engine?.stopSelectedUnits() : engine?.clearUnitSelection()
+              }
+              className="flex-1 h-10 px-2 flex items-center justify-center bg-[#0f1726] border border-slate-600 text-slate-200 hover:border-rose-400 rounded-xs text-[10px] font-mono-tabular font-bold uppercase cursor-pointer"
+              title={hud.selectedUnits.length > 0 ? 'Halt Selected Units' : 'Clear Selection'}
+            >
+              {hud.selectedUnits.length > 0 ? 'Halt' : 'Clear'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* THIRD-PERSON ACTIVE COMBAT RETICLE & CONTROLS HUD */}
+      {hud.thirdPerson?.active && (
+        <>
+          <div className="fixed inset-0 pointer-events-none flex items-center justify-center z-20">
+            <div className="relative flex items-center justify-center">
+              <Crosshair className="w-8 h-8 text-amber-300/90 drop-shadow" />
+              <div className="absolute -bottom-3 w-12 h-1 bg-black/75 rounded-full overflow-hidden border border-white/20">
+                <div
+                  style={{ width: `${Math.round((1 - hud.thirdPerson.weaponCooldownRatio) * 100)}%` }}
+                  className="h-full bg-amber-400"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div
+            data-testid="rts-tps-hud"
+            className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-auto bg-[#0b1015]/95 border border-amber-400/65 rounded-sm px-3 py-2 shadow-2xl flex flex-wrap items-center gap-2.5 max-w-[95vw]"
+          >
+            <div className="flex items-center gap-2">
+              <Gamepad2 className="w-4 h-4 text-amber-400 shrink-0" />
+              <div className="font-mono-tabular">
+                <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <span>{hud.thirdPerson.entityName}</span>
+                  {hud.thirdPerson.inCombat && (
+                    <span className="px-1 py-0.5 rounded-[2px] bg-red-600 text-white text-[9px] uppercase">
+                      Combat ...
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] text-slate-300 flex items-center gap-2">
+                  <span className="text-emerald-300">
+                    HP {hud.thirdPerson.hp}/{hud.thirdPerson.maxHp}
+                  </span>
+                  <span>·</span>
+                  <span className="text-amber-300">
+                    Ammo {hud.thirdPerson.ammo}/{hud.thirdPerson.maxAmmo}
+                  </span>
+                  <span>·</span>
+                  <span>{hud.thirdPerson.speedKph} kph</span>
+                  {hud.thirdPerson.altitude !== undefined && (
+                    <>
+                      <span>·</span>
+                      <span className="text-sky-300">Alt {hud.thirdPerson.altitude}m</span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => engine?.fireThirdPersonPrimary()}
+                className="px-2.5 py-1 rounded-xs bg-red-600 hover:bg-red-500 text-white text-[10px] font-mono-tabular font-bold uppercase cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Fire (Click)
+              </button>
+              <button
+                type="button"
+                onClick={() => engine?.fireThirdPersonSecondary()}
+                className="px-2.5 py-1 rounded-xs bg-amber-600 hover:bg-amber-500 text-slate-950 text-[10px] font-mono-tabular font-bold uppercase cursor-pointer whitespace-nowrap shrink-0"
+              >
+                AT / Missile (F)
+              </button>
+              {hud.thirdPerson.canManDeckGun && (
+                <button
+                  type="button"
+                  data-testid="rts-tps-toggle-station"
+                  onClick={() => engine?.toggleWarshipStation()}
+                  className="px-2.5 py-1 rounded-xs bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-mono-tabular font-bold uppercase cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {hud.thirdPerson.mode === 'MARINE_DECK'
+                    ? 'Man Warship Helm & Gun (E)'
+                    : 'Walk Deck as Marine (E)'}
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="rts-exit-tps-btn"
+                onClick={() => engine?.exitThirdPerson()}
+                className="px-2.5 py-1 rounded-xs bg-[#182330] hover:bg-[#223042] border border-white/20 text-slate-200 text-[10px] font-mono-tabular font-bold uppercase cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Exit 3P (Scroll Out / Esc)
+              </button>
+            </div>
+            <div className="w-full text-[9px] font-mono-tabular text-slate-400">
+              WASD Move/Steer · Drag/Q-E Aim · Click/Space Fire · Scroll Out to Return
+            </div>
+          </div>
+
+          {androidMode && (
+            <div className="fixed bottom-24 left-3 right-3 z-30 flex items-end justify-between pointer-events-none">
+              <div className="pointer-events-auto grid grid-cols-3 gap-1 bg-[#0b1015]/90 p-1.5 rounded-sm border border-amber-400/40">
+                <div />
+                <button
+                  type="button"
+                  onPointerDown={() => engine?.setThirdPersonTouchInput(0, 1, 0, 0, false)}
+                  onPointerUp={() => engine?.setThirdPersonTouchInput(0, 0, 0, 0, false)}
+                  className="w-11 h-11 bg-[#14202e] text-white rounded-xs font-bold text-xs"
+                >
+                  FWD
+                </button>
+                <div />
+                <button
+                  type="button"
+                  onPointerDown={() => engine?.setThirdPersonTouchInput(-1, 0, -0.8, 0, false)}
+                  onPointerUp={() => engine?.setThirdPersonTouchInput(0, 0, 0, 0, false)}
+                  className="w-11 h-11 bg-[#14202e] text-white rounded-xs font-bold text-xs"
+                >
+                  L
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={() => engine?.setThirdPersonTouchInput(0, -1, 0, 0, false)}
+                  onPointerUp={() => engine?.setThirdPersonTouchInput(0, 0, 0, 0, false)}
+                  className="w-11 h-11 bg-[#14202e] text-white rounded-xs font-bold text-xs"
+                >
+                  REV
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={() => engine?.setThirdPersonTouchInput(1, 0, 0.8, 0, false)}
+                  onPointerUp={() => engine?.setThirdPersonTouchInput(0, 0, 0, 0, false)}
+                  className="w-11 h-11 bg-[#14202e] text-white rounded-xs font-bold text-xs"
+                >
+                  R
+                </button>
+              </div>
+              <div className="pointer-events-auto flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onPointerDown={() => engine?.setThirdPersonTouchInput(0, 0, 0, 1, false)}
+                  onPointerUp={() => engine?.setThirdPersonTouchInput(0, 0, 0, 0, false)}
+                  className="px-3 py-2.5 bg-sky-700 text-white rounded-xs font-bold text-xs"
+                >
+                  Jump / Climb
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={() => engine?.setThirdPersonTouchInput(0, 0, 0, 0, true)}
+                  onPointerUp={() => engine?.setThirdPersonTouchInput(0, 0, 0, 0, false)}
+                  className="px-4 py-3 bg-red-600 text-white rounded-xs font-bold text-xs"
+                >
+                  FIRE
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
       {/* BOTTOM-LEFT/CENTER: Collapsible Tactical Orders & Deployment Dock */}
+      {!hud.thirdPerson?.active && (
       <div className="absolute bottom-1.5 left-1.5 sm:bottom-3 sm:left-3 max-w-[calc(100vw-12px)] sm:max-w-[calc(100vw-292px)] flex flex-col items-start pointer-events-auto">
         <button
           type="button"
@@ -787,10 +1186,74 @@ export const BattleHud: React.FC<BattleHudProps> = ({
 
         {dockOpen && (
           <div className="bg-[#0b1015]/95 border border-slate-400/20 rounded-sm rounded-tl-none p-2 sm:p-2.5 shadow-xl w-full">
+            {/* Selected Warship Inspector */}
+            {hud.selectedNavySummary && (
+              <div
+                data-testid="rts-navy-inspector"
+                className="mb-2 pb-2 border-b border-white/10 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2 text-xs">
+                  <div className="w-7 h-7 rounded-xs bg-sky-950/90 border border-sky-400/60 flex items-center justify-center text-sky-300">
+                    <Anchor className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-semibold text-white">{hud.selectedNavySummary.name}</span>
+                      <span className="px-1.5 py-0.5 rounded-xs bg-sky-500/20 border border-sky-400/50 text-[9px] font-mono-tabular font-bold text-sky-200">
+                        {hud.selectedNavySummary.flagshipClass} ×{hud.selectedNavySummary.shipCount}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-xs text-[9px] font-mono-tabular font-bold ${
+                          hud.selectedNavySummary.inCombat
+                            ? 'bg-red-600/85 text-white animate-pulse'
+                            : 'bg-slate-800 text-amber-300 border border-amber-400/40'
+                        }`}
+                      >
+                        {hud.selectedNavySummary.inCombat ? 'Combat ...' : 'Task Force ...'}
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-mono-tabular text-slate-400 mt-0.5">
+                      Hull {hud.selectedNavySummary.hp}/{hud.selectedNavySummary.maxHp} · Right-Click sea to sail
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {hud.selectedNavySummary.side === 'PLAYER' && (
+                    <button
+                      type="button"
+                      data-testid="rts-board-warship-btn"
+                      onClick={() => engine?.enterThirdPerson(hud.selectedNavySummary!.id)}
+                      className="px-2.5 py-1 rounded-xs bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[10px] font-mono-tabular uppercase flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Gamepad2 className="w-3.5 h-3.5" />
+                      Board Warship (Marine 3P)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => engine?.clearUnitSelection()}
+                    className="px-2 py-1 rounded-xs bg-[#151e26] text-slate-300 border border-white/15 text-[10px] cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Selected Units Inspector & Order Controls */}
             {hud.selectedUnits.length > 0 && primarySelected && (
               <div className="mb-2 pb-2 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-                <div className="flex items-center gap-2.5 text-xs">
+                <div className="flex items-center gap-2 text-xs">
+                  {primarySelected.countryId !== undefined && (
+                    <FlagSvg
+                      country={{
+                        id: primarySelected.countryId,
+                        name: primarySelected.countryName ?? primarySelected.countryShortCode ?? '',
+                        colorRgb: primarySelected.colorRgb ?? pRgb,
+                      }}
+                      className="w-6 h-4 shrink-0"
+                    />
+                  )}
                   <NatoSymbol
                     category={primarySelected.category}
                     faction={
@@ -804,10 +1267,17 @@ export const BattleHud: React.FC<BattleHudProps> = ({
                     size={26}
                   />
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {primarySelected.countryShortCode && (
+                        <span className="px-1 py-0.5 rounded-[2px] bg-white/10 border border-white/15 text-[9px] font-mono-tabular font-bold text-amber-200">
+                          {primarySelected.countryShortCode}
+                        </span>
+                      )}
                       <span className="font-semibold text-white text-xs">
                         {hud.selectedUnits.length === 1
-                          ? primarySelected.name
+                          ? primarySelected.gsDivisionLabel
+                            ? `${primarySelected.gsDivisionLabel} · ${primarySelected.name}`
+                            : primarySelected.name
                           : `${hud.selectedUnits.length} Units Selected`}
                       </span>
                       {anySelectedSupplyCut && (
@@ -849,6 +1319,17 @@ export const BattleHud: React.FC<BattleHudProps> = ({
 
                 {/* Tactical Order Buttons */}
                 <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
+                  {hud.selectedUnits.length === 1 && (
+                    <button
+                      type="button"
+                      data-testid="rts-enter-tps-btn"
+                      onClick={() => engine?.enterThirdPerson(primarySelected.uid)}
+                      className="px-2 py-1 rounded-xs text-[10px] sm:text-[11px] font-bold border bg-amber-500 hover:bg-amber-400 text-slate-950 border-amber-300 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Gamepad2 className="w-3 h-3" />
+                      3rd Person (V)
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => engine?.setCursorMode('ATTACK_MOVE')}
@@ -1022,6 +1503,7 @@ export const BattleHud: React.FC<BattleHudProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* VICTORY / DEFEAT DEBRIEF MODAL */}
       {(hud.phase === 'VICTORY' || hud.phase === 'DEFEAT') && (

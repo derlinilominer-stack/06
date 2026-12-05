@@ -1,0 +1,62 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.openstudiog.gns1'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.openstudiog.gns1"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            applicationIdSuffix ".debug"
+            debuggable true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    androidResources {
+        // Keep game maps, audio tracks, and large textures uncompressed for fast WebView streaming
+        noCompress 'json', 'mp3', 'ogg', 'wav', 'png', 'jpg', 'jpeg', 'webp', 'wasm'
+    }
+}
+
+// Automatically syncs Vite `../dist` bundle into Android assets before compiling if dist/ exists
+tasks.register('syncWebDist', Copy) {
+    def distDir = file("${rootProject.projectDir}/dist")
+    onlyIf { new File(distDir, "index.html").exists() }
+    from distDir
+    into "${projectDir}/src/main/assets/www"
+}
+
+tasks.named('preBuild').configure {
+    dependsOn 'syncWebDist'
+}
+
+// Recent Kotlin stdlib bundles the JDK 7/8 extensions itself. Exclude the old
+// split artifacts pulled transitively by AndroidX to avoid duplicate classes.
+configurations.configureEach {
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.activity:activity:1.9.3'
+    implementation 'androidx.webkit:webkit:1.12.1'
+}

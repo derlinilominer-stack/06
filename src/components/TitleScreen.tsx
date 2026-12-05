@@ -10,6 +10,7 @@ import {
   Maximize2,
   Play,
   Shield,
+  Smartphone,
   Sparkles,
   Users,
   Wrench,
@@ -28,6 +29,7 @@ import type {
   UiThemeId,
   WorldViewMode,
 } from '../sim/types';
+import { PWAInstallButton } from './PWAInstallButton';
 import { SandboxModModal } from './SandboxModModal';
 
 export interface CampaignStartConfig {
@@ -46,7 +48,10 @@ export interface CampaignStartConfig {
 interface TitleScreenProps {
   initialConfig: CampaignStartConfig;
   uiTheme: UiThemeId;
+  androidMode?: boolean;
+  activePresetLabel?: string;
   onChangeUiTheme: (theme: UiThemeId) => void;
+  onToggleAndroidMode?: () => void;
   rawCountries?: RawCountryJsonEntry[];
   onStartSingleplayer: (cfg: CampaignStartConfig) => void;
   onStartTutorial?: (cfg: CampaignStartConfig) => void;
@@ -58,7 +63,10 @@ interface TitleScreenProps {
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   initialConfig,
   uiTheme,
+  androidMode = false,
+  activePresetLabel,
   onChangeUiTheme,
+  onToggleAndroidMode,
   rawCountries,
   onStartSingleplayer,
   onStartTutorial,
@@ -142,48 +150,67 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            {onToggleAndroidMode && (
+              <button
+                type="button"
+                data-testid="title-android-btn"
+                onClick={onToggleAndroidMode}
+                title="Toggle Android / Handheld Touch Mode (Floating Command Pad, Pinch-Zoom & 44px Controls)"
+                className={`hoi-btn px-2.5 py-1.5 sm:px-3 sm:py-2 min-h-[38px] sm:min-h-0 text-[11px] sm:text-xs font-display font-bold uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                  androidMode
+                    ? 'border-emerald-400 bg-emerald-950/60 text-emerald-200'
+                    : 'border-slate-600 text-slate-300'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                <span>Android: {androidMode ? 'ON' : 'OFF'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="title-optimizer-btn"
+              onClick={onOpenPerformance}
+              className="hoi-btn px-2.5 py-1.5 sm:px-3 sm:py-2 min-h-[38px] sm:min-h-0 text-[11px] sm:text-xs font-display font-bold uppercase tracking-wider text-emerald-300 border-emerald-500/60 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Cpu className="w-3.5 h-3.5 shrink-0" />
+              <span>{activePresetLabel ? `Optimizer (${activePresetLabel})` : 'Optimizer'}</span>
+            </button>
             <button
               type="button"
               data-testid="open-mod-studio-btn"
               onClick={() => setShowModStudio(true)}
-              className={`hoi-btn px-2 py-1 sm:px-3 sm:py-2 text-[11px] sm:text-xs font-display font-bold uppercase tracking-wider flex items-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer ${
+              className={`hoi-btn px-2.5 py-1.5 sm:px-3 sm:py-2 min-h-[38px] sm:min-h-0 text-[11px] sm:text-xs font-display font-bold uppercase tracking-wider flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 customModConfig
                   ? 'border-[#e2be6e] text-amber-200'
                   : 'text-amber-300'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5" /> Mod Studio
+              <Sparkles className="w-3.5 h-3.5 shrink-0" /> Mod Studio
             </button>
-            <button
-              type="button"
-              data-testid="title-optimizer-btn"
-              onClick={onOpenPerformance}
-              className="hoi-btn px-2.5 py-1.5 sm:px-3 sm:py-2 min-h-[36px] sm:min-h-0 text-[11px] sm:text-xs font-display font-bold uppercase tracking-wider text-emerald-300 border-emerald-500/60 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer"
-            >
-              <Cpu className="w-3.5 h-3.5" /> Optimizer
-            </button>
+            <PWAInstallButton />
             {onStartTutorial && (
               <button
                 type="button"
                 data-testid="start-tutorial-btn"
                 onClick={() => onStartTutorial(currentCfg)}
-                className="hoi-btn px-2 py-1 sm:px-3 sm:py-2 text-[11px] sm:text-xs font-display font-bold uppercase tracking-wider text-emerald-300 border-emerald-500/60 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer"
+                className="hoi-btn px-2.5 py-1.5 sm:px-3 sm:py-2 min-h-[38px] sm:min-h-0 text-[11px] sm:text-xs font-display font-bold uppercase tracking-wider text-emerald-300 border-emerald-500/60 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Compass className="w-3.5 h-3.5" /> Tutorial
+                <Compass className="w-3.5 h-3.5 shrink-0" /> Tutorial
               </button>
             )}
             <button
               type="button"
               onClick={() => setShowManual(true)}
-              className="hoi-btn px-2 py-1 sm:px-3 sm:py-2 text-[11px] sm:text-xs font-display font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer"
+              className="hoi-btn px-2.5 py-1.5 sm:px-3 sm:py-2 min-h-[38px] sm:min-h-0 text-[11px] sm:text-xs font-display font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <BookOpen className="w-3.5 h-3.5" /> Manual
+              <BookOpen className="w-3.5 h-3.5 shrink-0" /> Manual
             </button>
             <button
               type="button"
               onClick={onToggleFullscreen}
               title="Toggle Fullscreen (F11)"
-              className="hoi-btn p-1.5 sm:p-2 text-slate-300 cursor-pointer"
+              aria-label="Toggle Fullscreen"
+              className="hoi-btn p-2 min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-300 cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </button>

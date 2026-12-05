@@ -9,8 +9,12 @@ import {
   OPTIMIZATION_PRESETS,
   resolveRenderBudgets,
 } from './hardwareProfile';
+import { cycleRtsTouchMode, resolveSingleTouchTapAction } from '../game/rtsTouchUtils';
+import { buildStrategicBattleContext } from '../game/strategicBridge';
+import { detectInstallPlatform } from '../pwa/usePWAInstall';
 import { GrandStrategyEngine } from '../sim/gameEngine';
 import { DivisionType, RawCountryJsonEntry } from '../sim/types';
+import type { CountryPolygonMap } from '../sim/worldMapGrid';
 
 function loadCountriesJson(): RawCountryJsonEntry[] {
   const filePath = path.resolve(process.cwd(), 'public/assets/aistudio/countries_4fd76059.json');
@@ -169,3 +173,169 @@ test('GrandStrategyEngine handles turbo AI scaling and massive unit counts clean
   engine.setSimScalingMode('full');
   engine.step(0.05);
 });
+
+test('detectInstallPlatform identifies Android, iOS, Desktop, and standalone PWA state cleanly', () => {
+  const androidChrome = detectInstallPlatform(
+    'Mozilla/5.0 (Linux; Android 14; SM-A065F) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36',
+    false,
+  );
+  assert.equal(androidChrome.isAndroid, true);
+  assert.equal(androidChrome.isIOS, false);
+  assert.equal(androidChrome.isStandalone, false);
+
+  const installedApk = detectInstallPlatform(
+    'Mozilla/5.0 (Linux; Android 14; SM-A065F) AppleWebKit/537.36',
+    true,
+  );
+  assert.equal(installedApk.isAndroid, true);
+  assert.equal(installedApk.isStandalone, true);
+
+  const iosSafari = detectInstallPlatform(
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+    false,
+    true,
+  );
+  assert.equal(iosSafari.isIOS, true);
+  assert.equal(iosSafari.isStandalone, true);
+
+  const desktop = detectInstallPlatform('Mozilla/5.0 (X11; Linux x86_64) Chrome/126.0.0.0 Safari/537.36', false);
+  assert.equal(desktop.isAndroid, false);
+  assert.equal(desktop.isIOS, false);
+  assert.equal(desktop.isStandalone, false);
+});
+
+test('RTS Android touch mode cycles cleanly and resolves single-tap orders without right-click', () => {
+  assert.equal(cycleRtsTouchMode('select'), 'pan');
+  assert.equal(cycleRtsTouchMode('pan'), 'order');
+  assert.equal(cycleRtsTouchMode('order'), 'attack_move');
+  assert.equal(cycleRtsTouchMode('attack_move'), 'select');
+
+  // Deploy cursor takes precedence regardless of touchMode
+  assert.equal(
+    resolveSingleTouchTapAction({
+      touchMode: 'pan',
+      cursorMode: 'DEPLOY',
+      hasDeploySpec: true,
+      hasSelectedUnits: false,
+      hitFriendlyUnit: false,
+      hitEnemyUnit: false,
+    }),
+    'DEPLOY',
+  );
+
+  // Explicit barrage / fast-move cursor mode executes order cleanly
+  assert.equal(
+    resolveSingleTouchTapAction({
+      touchMode: 'select',
+      cursorMode: 'FIRE_POS',
+      hasDeploySpec: false,
+      hasSelectedUnits: true,
+      hitFriendlyUnit: false,
+      hitEnemyUnit: false,
+    }),
+    'CURSOR_ORDER',
+  );
+
+  // Order touch mode issues move on empty ground or attack on enemy tap
+  assert.equal(
+    resolveSingleTouchTapAction({
+      touchMode: 'order',
+      cursorMode: 'DEFAULT',
+      hasDeploySpec: false,
+      hasSelectedUnits: true,
+      hitFriendlyUnit: false,
+      hitEnemyUnit: false,
+    }),
+    'MOVE_ORDER',
+  );
+  assert.equal(
+    resolveSingleTouchTapAction({
+      touchMode: 'order',
+      cursorMode: 'DEFAULT',
+      hasDeploySpec: false,
+      hasSelectedUnits: true,
+      hitFriendlyUnit: false,
+      hitEnemyUnit: true,
+    }),
+    'ATTACK_UNIT',
+  );
+
+  // Attack-Move touch mode issues ATTACK_MOVE_ORDER on empty ground when units selected
+  assert.equal(
+    resolveSingleTouchTapAction({
+      touchMode: 'attack_move',
+      cursorMode: 'DEFAULT',
+      hasDeploySpec: false,
+      hasSelectedUnits: true,
+      hitFriendlyUnit: false,
+      hitEnemyUnit: false,
+    }),
+    'ATTACK_MOVE_ORDER',
+  );
+
+  // Select / Pan touch mode picks friendly unit or clears selection
+  assert.equal(
+    resolveSingleTouchTapAction({
+      touchMode: 'select',
+      cursorMode: 'DEFAULT',
+      hasDeploySpec: false,
+      hasSelectedUnits: false,
+      hitFriendlyUnit: true,
+      hitEnemyUnit: false,
+    }),
+    'SELECT_UNIT',
+  );
+  assert.equal(
+    resolveSingleTouchTapAction({
+      touchMode: 'pan',
+      cursorMode: 'DEFAULT',
+      hasDeploySpec: false,
+      hasSelectedUnits: true,
+      hitFriendlyUnit: false,
+      hitEnemyUnit: false,
+    }),
+    'CLEAR_SELECTION',
+  );
+});
+
+test('buildStrategicBattleContext links GS date, biomeGrid, vector borders, troop flags/divisions, and sector owners 1:1', () => {
+  const rawCountries = loadCountriesJson();
+  const polyPath = path.resolve(process.cwd(), 'public/assets/world_country_borders.json');
+  const polygons = JSON.parse(fs.readFileSync(polyPath, 'utf-8')) as CountryPolygonMap;
+  const engine = new GrandStrategyEngine(rawCountries, {
+    gridW: 1280,
+    gridH: 480,
+    fogOfWarEnabled: false,
+    countryPolygons: polygons,
+  });
+
+  // Germany (0) as player overlooking German-French-Polish border zone
+  engine.selectPlayerCountry(0);
+  const germany = engine.grid.getCountry(0)!;
+  const troop = engine.spawnTroopUnit(0, DivisionType.HeavyTank, {
+    x: germany.capitalWorld.x,
+    y: 0,
+    z: germany.capitalWorld.z,
+  });
+  assert.ok(troop, 'Expected test German armored division to spawn');
+
+  const ctx = buildStrategicBattleContext(engine, { x: germany.capitalWorld.x, y: 0, z: germany.capitalWorld.z }, true);
+  assert.equal(ctx.gsDateLabel, engine.getFormattedDate());
+  assert.equal(ctx.gsTotalDays, engine.totalDays);
+  assert.equal(ctx.biomeGrid?.length, 42 * 28);
+  assert.equal(ctx.sampledCountryIdGrid?.length, 42 * 28);
+  assert.ok((ctx.linkedBorders?.length ?? 0) > 0, 'Expected clipped international vector borders in RTS window');
+
+  const linkedGerTank = ctx.linkedTroops.find((lt) => lt.gsTroopId === troop!.id);
+  assert.ok(linkedGerTank, 'Expected GS division to appear in RTS linkedTroops');
+  assert.equal(linkedGerTank.countryId, 0);
+  assert.equal(linkedGerTank.countryShortCode, 'GER');
+  assert.equal(linkedGerTank.gsDivisionLabel, 'Heavy Armor');
+  assert.ok(Boolean(linkedGerTank.countryName));
+
+  const ownedSector = ctx.localSectors.find((s) => s.ownerCountryId !== undefined);
+  assert.ok(ownedSector, 'Expected local RTS sectors to carry owning GS country ID & code');
+  assert.ok(Boolean(ownedSector!.ownerShortCode));
+});
+
+

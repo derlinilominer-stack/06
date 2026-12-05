@@ -8,6 +8,7 @@ import {
   Flame,
   Fuel,
   Globe2,
+  LayoutGrid,
   Music,
   Pause,
   Play,
@@ -15,15 +16,18 @@ import {
   ShieldAlert,
   SkipForward,
   Sliders,
+  Smartphone,
   TrendingUp,
   Users,
   Volume2,
   VolumeX,
   Wrench,
+  X,
 } from 'lucide-react';
 import type { GrandStrategyEngine } from '../sim/gameEngine';
 import { MapMode, Vec3 } from '../sim/types';
 import { FlagSvg } from './FlagSvg';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export const THEATER_JUMPS: Array<{ id: string; label: string; target: Vec3; height: number }> = [
   { id: 'global', label: 'Global', target: { x: 4, y: 0, z: -10 }, height: 82 },
@@ -75,7 +79,9 @@ interface TopCommandBarProps {
   onToggleMusicMute: () => void;
   onNextTrack?: () => void;
   showMapFlags?: boolean;
+  activePresetId?: string;
   onToggleMapFlags?: () => void;
+  onToggleAndroidMode?: () => void;
   onToggleTutorial?: () => void;
   onOpenPerformance: () => void;
   onOpenFocus: () => void;
@@ -104,7 +110,9 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
   onToggleMusicMute,
   onNextTrack,
   showMapFlags = false,
+  activePresetId,
   onToggleMapFlags,
+  onToggleAndroidMode,
   onToggleTutorial,
   onOpenPerformance,
   onOpenFocus,
@@ -115,6 +123,7 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
   onOpenSandboxMod,
   onOpenSystemMenu,
 }) => {
+  const [toolsDrawerOpen, setToolsDrawerOpen] = React.useState(false);
   const theaterJumps = engine.grid.mapPreset === 'leonida' ? LEONIDA_THEATER_JUMPS : THEATER_JUMPS;
   const player = engine.getPlayerCountry();
   if (!player) return null;
@@ -137,6 +146,7 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
   const hasResourceDeficit = Object.values(resSnap.balance).some((v) => v < 0);
 
   return (
+    <>
     <header
       className={`fixed top-0 left-0 right-0 z-20 h-11 sm:h-12 hoi-header px-1.5 sm:px-2.5 flex items-center justify-between gap-1 sm:gap-2 select-none overflow-hidden`}
     >
@@ -347,7 +357,7 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
             data-testid="gs-rts-toggle-btn"
             onClick={onToggleRtsMode}
             title={isRtsMode ? 'Currently in RTS Tactical View — Click to zoom out to GS Mode' : 'Currently in Grand Strategy View — Click to zoom into RTS Mode'}
-            className={`px-1.5 sm:px-2 py-1 border rounded-sm font-mono-num text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider whitespace-nowrap cursor-pointer ${
+            className={`hidden lg:flex px-2 py-1 border rounded-sm font-mono-num text-[10px] font-bold uppercase tracking-wider whitespace-nowrap cursor-pointer ${
               isRtsMode
                 ? 'bg-amber-950/90 border-amber-400 text-amber-200'
                 : 'bg-sky-950/85 border-sky-500/70 text-sky-200'
@@ -363,12 +373,12 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
             data-testid="toggle-tutorial-btn"
             onClick={onToggleTutorial}
             title="Toggle Interactive Tutorial"
-            className={`hoi-btn px-2 py-1 text-[10px] font-display font-bold uppercase tracking-wider flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+            className={`hidden lg:flex hoi-btn px-2 py-1 text-[10px] font-display font-bold uppercase tracking-wider items-center gap-1 whitespace-nowrap cursor-pointer ${
               tutorialOpen ? 'border-emerald-400 text-emerald-200' : 'text-sky-200 border-slate-600'
             }`}
           >
             <BookOpen className="w-3 h-3" />
-            <span className="hidden sm:inline">Guide</span>
+            <span>Guide</span>
           </button>
         )}
 
@@ -378,10 +388,10 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
             data-testid="topbar-diplo-btn"
             onClick={onOpenDiplomacy}
             title="Global Diplomatic Matrix & Trade Treaties"
-            className="hoi-btn px-2 py-1 border-sky-500/50 text-[10px] font-display font-bold uppercase tracking-wider text-sky-200 flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            className="hidden lg:flex hoi-btn px-2 py-1 border-sky-500/50 text-[10px] font-display font-bold uppercase tracking-wider text-sky-200 items-center gap-1 whitespace-nowrap cursor-pointer"
           >
             <Globe2 className="w-3 h-3 text-sky-400" />
-            <span className="hidden sm:inline">Diplo</span>
+            <span>Diplo</span>
           </button>
         )}
 
@@ -391,10 +401,10 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
             data-testid="topbar-influence-btn"
             onClick={onOpenInfluence}
             title="Millennium Dawn Foreign Influence & Give Arms"
-            className="hoi-btn px-2 py-1 border-amber-500/50 text-[10px] font-display font-bold uppercase tracking-wider text-amber-200 flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            className="hidden lg:flex hoi-btn px-2 py-1 border-amber-500/50 text-[10px] font-display font-bold uppercase tracking-wider text-amber-200 items-center gap-1 whitespace-nowrap cursor-pointer"
           >
             <TrendingUp className="w-3 h-3 text-amber-400" />
-            <span className="hidden sm:inline">Influence</span>
+            <span>Influence</span>
           </button>
         )}
 
@@ -403,10 +413,10 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
           data-testid="open-sandbox-mod-btn"
           onClick={onOpenSandboxMod}
           title="Sandbox God Mode & Scenario Studio"
-          className="hoi-btn px-2 py-1 border-[#c8a557]/60 text-[10px] font-display font-bold uppercase tracking-wider text-amber-200 flex items-center gap-1 whitespace-nowrap cursor-pointer"
+          className="hidden lg:flex hoi-btn px-2 py-1 border-[#c8a557]/60 text-[10px] font-display font-bold uppercase tracking-wider text-amber-200 items-center gap-1 whitespace-nowrap cursor-pointer"
         >
           <Wrench className="w-3 h-3 text-amber-400" />
-          <span className="hidden sm:inline">Sandbox</span>
+          <span>Sandbox</span>
         </button>
 
         {onToggleMapFlags && (
@@ -415,12 +425,12 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
             data-testid="topbar-map-flags-btn"
             onClick={onToggleMapFlags}
             title={showMapFlags ? 'Hide Country Flags on Map' : 'Project Country Flags onto Map'}
-            className={`hoi-btn px-1.5 py-1 text-[10px] font-display font-bold uppercase tracking-wider flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+            className={`hidden lg:flex hoi-btn px-1.5 py-1 text-[10px] font-display font-bold uppercase tracking-wider items-center gap-1 whitespace-nowrap cursor-pointer ${
               showMapFlags ? 'border-amber-400 text-amber-200 bg-amber-500/15' : 'text-slate-300 border-slate-600'
             }`}
           >
             <Flag className="w-3 h-3 text-amber-300" />
-            <span className="hidden lg:inline">Flags</span>
+            <span>Flags</span>
           </button>
         )}
 
@@ -429,7 +439,7 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
           data-testid="toggle-music-btn"
           onClick={onToggleMusicMute}
           title={musicMuted ? 'Unmute Soundtrack' : 'Mute Soundtrack'}
-          className={`hoi-btn p-1.5 cursor-pointer flex items-center gap-1 ${
+          className={`hidden lg:flex hoi-btn p-1.5 cursor-pointer items-center gap-1 ${
             musicMuted ? 'text-slate-500 border-slate-700' : 'text-amber-300 border-[#c8a557]/60'
           }`}
         >
@@ -442,7 +452,7 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
             data-testid="next-track-btn"
             onClick={onNextTrack}
             title="Next Music Track"
-            className="hoi-btn p-1.5 text-amber-300 cursor-pointer"
+            className="hidden lg:flex hoi-btn p-1.5 text-amber-300 cursor-pointer"
           >
             <SkipForward className="w-3.5 h-3.5" />
           </button>
@@ -452,7 +462,7 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
           type="button"
           onClick={onToggleAudioMute}
           title={audioMuted ? 'Unmute Unit Voices & SFX' : 'Mute Unit Voices & SFX'}
-          className="hoi-btn p-1.5 text-slate-300 cursor-pointer"
+          className="hidden lg:flex hoi-btn p-1.5 text-slate-300 cursor-pointer"
         >
           {audioMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-400" />}
         </button>
@@ -460,16 +470,71 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
       </div>
       </div>
 
-      {/* Pinned Mobile/Desktop Quick Access: Optimizer + Menu (always visible on 390px screens) */}
+      {/* Pinned Mobile/Desktop Quick Access: GS/RTS, Android Touch, Tools Drawer, Optimizer, Menu */}
       <div className="flex items-center gap-1 shrink-0 pl-1 border-l border-slate-700/70">
+        {onToggleRtsMode && (
+          <button
+            type="button"
+            data-testid="mobile-gs-rts-toggle-btn"
+            onClick={onToggleRtsMode}
+            title={isRtsMode ? 'Return to GS Map' : 'Zoom into 3D RTS Mode'}
+            className={`lg:hidden h-8 px-1.5 border rounded-sm font-mono-num text-[9.5px] font-bold uppercase tracking-wider whitespace-nowrap cursor-pointer ${
+              isRtsMode
+                ? 'bg-amber-950/90 border-amber-400 text-amber-200'
+                : 'bg-sky-950/85 border-sky-500/70 text-sky-200'
+            }`}
+          >
+            {isRtsMode ? 'GS' : 'RTS'}
+          </button>
+        )}
+
+        {onToggleAndroidMode && (
+          <button
+            type="button"
+            data-testid="topbar-android-btn"
+            onClick={onToggleAndroidMode}
+            title={androidMode ? 'Android Touch Mode: ON (Click to disable)' : 'Android Touch Mode: OFF (Click to enable)'}
+            aria-label="Toggle Android Touch Mode"
+            className={`hoi-btn h-8 sm:h-auto min-w-[34px] sm:min-w-0 px-1.5 sm:px-2 py-1 text-[10px] font-display font-bold uppercase tracking-wider flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+              androidMode
+                ? 'border-emerald-400 bg-emerald-950/75 text-emerald-200'
+                : 'border-slate-600 text-slate-300'
+            }`}
+          >
+            <Smartphone className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline">{androidMode ? 'Touch ON' : 'Touch'}</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          data-testid="topbar-tools-btn"
+          onClick={() => setToolsDrawerOpen((prev) => !prev)}
+          title="All Theater Tools, Map Modes, Flags & Audio"
+          aria-label="Open Quick Tools Drawer"
+          className={`lg:hidden hoi-btn h-8 min-w-[34px] px-1.5 py-1 flex items-center justify-center gap-1 text-[10px] font-display font-bold uppercase cursor-pointer ${
+            toolsDrawerOpen
+              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+              : 'text-sky-300 border-sky-500/50'
+          }`}
+        >
+          {toolsDrawerOpen ? <X className="w-3.5 h-3.5" /> : <LayoutGrid className="w-3.5 h-3.5" />}
+        </button>
+
         <button
           type="button"
           data-testid="topbar-perf-btn"
           onClick={onOpenPerformance}
           title="Super Optimizer, Performance & Audio"
-          className="hoi-btn h-8 sm:h-auto min-w-[34px] sm:min-w-0 px-2 py-1.5 text-amber-300 flex items-center justify-center cursor-pointer"
+          aria-label="Open Super Optimizer"
+          className="hoi-btn h-8 sm:h-auto min-w-[34px] sm:min-w-0 px-2 py-1 text-[10px] font-display font-bold uppercase text-amber-300 flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
         >
-          <Sliders className="w-3.5 h-3.5" />
+          <Sliders className="w-3.5 h-3.5 shrink-0" />
+          {activePresetId && (
+            <span className="hidden xl:inline text-[9.5px] font-mono-num uppercase text-emerald-300">
+              {activePresetId === 'potato' ? 'A06' : activePresetId === 'super_fps' ? 'FPS' : activePresetId}
+            </span>
+          )}
         </button>
 
         <button
@@ -481,5 +546,178 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
         </button>
       </div>
     </header>
+
+    {/* Mobile / Narrow-Screen Quick-Tools Drawer (exposes all top-bar actions cleanly) */}
+    {toolsDrawerOpen && (
+      <div
+        data-testid="mobile-tools-drawer"
+        className="lg:hidden fixed top-12 right-1.5 left-1.5 sm:left-auto sm:w-80 z-30 hoi-panel-brass rounded-none p-2.5 space-y-2.5 max-h-[80dvh] overflow-y-auto select-none"
+      >
+        <div className="flex items-center justify-between border-b border-slate-700/80 pb-1.5">
+          <span className="font-display text-xs font-bold uppercase tracking-wider text-amber-300">
+            Command &amp; Theater Tools
+          </span>
+          <button
+            type="button"
+            onClick={() => setToolsDrawerOpen(false)}
+            aria-label="Close Quick Tools"
+            className="min-w-[34px] min-h-[34px] flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          {onOpenDiplomacy && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenDiplomacy();
+                setToolsDrawerOpen(false);
+              }}
+              className="hoi-btn min-h-[44px] px-2.5 py-2 border-sky-500/60 text-xs font-display font-bold uppercase text-sky-200 flex items-center gap-2 cursor-pointer"
+            >
+              <Globe2 className="w-4 h-4 text-sky-400 shrink-0" /> Diplomacy
+            </button>
+          )}
+          {onOpenInfluence && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenInfluence();
+                setToolsDrawerOpen(false);
+              }}
+              className="hoi-btn min-h-[44px] px-2.5 py-2 border-amber-500/60 text-xs font-display font-bold uppercase text-amber-200 flex items-center gap-2 cursor-pointer"
+            >
+              <TrendingUp className="w-4 h-4 text-amber-400 shrink-0" /> Influence
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onOpenSandboxMod();
+              setToolsDrawerOpen(false);
+            }}
+            className="hoi-btn min-h-[44px] px-2.5 py-2 border-[#c8a557]/60 text-xs font-display font-bold uppercase text-amber-200 flex items-center gap-2 cursor-pointer"
+          >
+            <Wrench className="w-4 h-4 text-amber-400 shrink-0" /> Sandbox
+          </button>
+          {onToggleAndroidMode && (
+            <button
+              type="button"
+              onClick={onToggleAndroidMode}
+              className={`hoi-btn min-h-[44px] px-2.5 py-2 text-xs font-display font-bold uppercase flex items-center gap-2 cursor-pointer ${
+                androidMode ? 'border-emerald-400 bg-emerald-950/70 text-emerald-200' : 'border-slate-600 text-slate-200'
+              }`}
+            >
+              <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" /> Touch: {androidMode ? 'ON' : 'OFF'}
+            </button>
+          )}
+          {onToggleMapFlags && (
+            <button
+              type="button"
+              onClick={onToggleMapFlags}
+              className={`hoi-btn min-h-[44px] px-2.5 py-2 text-xs font-display font-bold uppercase flex items-center gap-2 cursor-pointer ${
+                showMapFlags ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-600 text-slate-200'
+              }`}
+            >
+              <Flag className="w-4 h-4 text-amber-300 shrink-0" /> Map Flags
+            </button>
+          )}
+          {onToggleTutorial && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleTutorial();
+                setToolsDrawerOpen(false);
+              }}
+              className={`hoi-btn min-h-[44px] px-2.5 py-2 text-xs font-display font-bold uppercase flex items-center gap-2 cursor-pointer ${
+                tutorialOpen ? 'border-emerald-400 text-emerald-200' : 'border-slate-600 text-sky-200'
+              }`}
+            >
+              <BookOpen className="w-4 h-4 text-sky-400 shrink-0" /> Field Guide
+            </button>
+          )}
+        </div>
+
+        <div>
+          <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">
+            Map Modes
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            {MAP_MODES.map(({ mode, short }) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => {
+                  onSetMapMode(mode);
+                  setToolsDrawerOpen(false);
+                }}
+                className={`min-h-[38px] px-2 py-1 text-[10px] uppercase font-bold border rounded-sm cursor-pointer ${
+                  engine.mapMode === mode
+                    ? 'bg-sky-500 border-sky-300 text-slate-950'
+                    : 'bg-[#0c131f] border-slate-700 text-slate-300'
+                }`}
+              >
+                {short}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">
+            Jump Theater
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            {theaterJumps.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  onJumpTheater(t.target, t.height);
+                  setToolsDrawerOpen(false);
+                }}
+                className="min-h-[36px] px-1.5 py-1 bg-[#0c131f] border border-slate-700 rounded-sm text-[10px] text-slate-200 truncate cursor-pointer"
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 pt-1 border-t border-slate-800">
+          <button
+            type="button"
+            onClick={onToggleMusicMute}
+            className={`flex-1 min-h-[40px] hoi-btn px-2 py-1.5 text-[10px] font-display font-bold uppercase flex items-center justify-center gap-1 cursor-pointer ${
+              musicMuted ? 'text-slate-400' : 'text-amber-300'
+            }`}
+          >
+            <Music className="w-3.5 h-3.5" /> {musicMuted ? 'Music Off' : 'Music On'}
+          </button>
+          {onNextTrack && (
+            <button
+              type="button"
+              onClick={onNextTrack}
+              className="min-h-[40px] hoi-btn px-2.5 py-1.5 text-[10px] font-display font-bold uppercase text-amber-300 flex items-center gap-1 cursor-pointer"
+            >
+              <SkipForward className="w-3.5 h-3.5" /> Next
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleAudioMute}
+            className="flex-1 min-h-[40px] hoi-btn px-2 py-1.5 text-[10px] font-display font-bold uppercase text-slate-200 flex items-center justify-center gap-1 cursor-pointer"
+          >
+            {audioMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-400" />}
+            SFX
+          </button>
+        </div>
+
+        <PWAInstallButton className="w-full hoi-btn min-h-[42px] px-3 py-2 text-xs font-display font-bold uppercase tracking-wider text-sky-300 border-sky-500/60 flex items-center justify-center gap-1.5 cursor-pointer" />
+      </div>
+    )}
+    </>
   );
 };

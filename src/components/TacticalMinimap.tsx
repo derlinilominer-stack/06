@@ -82,7 +82,7 @@ export const TacticalMinimap: React.FC<TacticalMinimapProps> = ({
     const natoStroke = `rgba(${natoRgb[0]}, ${natoRgb[1]}, ${natoRgb[2]}, 0.78)`;
     const pactStroke = `rgba(${pactRgb[0]}, ${pactRgb[1]}, ${pactRgb[2]}, 0.78)`;
 
-    // Base map tinted by biome
+    // Base map tinted by dominant biome
     const biome = strategicContext?.dominantBiome ?? 'plains';
     ctx.fillStyle =
       biome === 'desert'
@@ -96,16 +96,57 @@ export const TacticalMinimap: React.FC<TacticalMinimapProps> = ({
               : '#162018';
     ctx.fillRect(0, 0, w, h);
 
-    // Real ocean / coastal shoreline cells from Grand Strategy world grid
+    // Smooth bilinear coastlines + per-cell multi-biome tinting from GS world grid
     const waterGrid = strategicContext?.waterGrid;
-    if (waterGrid && gridCols > 0 && gridRows > 0 && waterGrid.length === gridCols * gridRows) {
-      const cw = w / gridCols;
-      const ch = h / gridRows;
-      ctx.fillStyle = '#163a54';
-      for (let r = 0; r < gridRows; r++) {
-        for (let c = 0; c < gridCols; c++) {
-          if (waterGrid[r * gridCols + c] === 1) {
-            ctx.fillRect(c * cw, r * ch, cw + 0.6, ch + 0.6);
+    const biomeGrid = strategicContext?.biomeGrid;
+    if (
+      (waterGrid && gridCols > 0 && gridRows > 0 && waterGrid.length === gridCols * gridRows) ||
+      (biomeGrid && gridCols > 0 && gridRows > 0 && biomeGrid.length === gridCols * gridRows)
+    ) {
+      const sampleSeaSmooth = (mx: number, my: number): number => {
+        if (!waterGrid) return 0;
+        const fx = (mx / w) * gridCols - 0.5;
+        const fz = (my / h) * gridRows - 0.5;
+        const c0 = Math.max(0, Math.min(gridCols - 1, Math.floor(fx)));
+        const c1 = Math.max(0, Math.min(gridCols - 1, c0 + 1));
+        const r0 = Math.max(0, Math.min(gridRows - 1, Math.floor(fz)));
+        const r1 = Math.max(0, Math.min(gridRows - 1, r0 + 1));
+        const tx = Math.max(0, Math.min(1, fx - c0));
+        const tz = Math.max(0, Math.min(1, fz - r0));
+        const v00 = waterGrid[r0 * gridCols + c0] ?? 0;
+        const v10 = waterGrid[r0 * gridCols + c1] ?? 0;
+        const v01 = waterGrid[r1 * gridCols + c0] ?? 0;
+        const v11 = waterGrid[r1 * gridCols + c1] ?? 0;
+        return (v00 * (1 - tx) + v10 * tx) * (1 - tz) + (v01 * (1 - tx) + v11 * tx) * tz;
+      };
+
+      const step = 2;
+      for (let py = 0; py < h; py += step) {
+        const br = Math.max(0, Math.min(gridRows - 1, Math.floor((py / h) * gridRows)));
+        for (let px = 0; px < w; px += step) {
+          const sea = sampleSeaSmooth(px + step * 0.5, py + step * 0.5);
+          if (sea > 0.58) {
+            ctx.fillStyle = '#153a54';
+            ctx.fillRect(px, py, step, step);
+          } else if (sea > 0.42) {
+            ctx.fillStyle = '#20556e';
+            ctx.fillRect(px, py, step, step);
+          } else if (biomeGrid) {
+            const bc = Math.max(0, Math.min(gridCols - 1, Math.floor((px / w) * gridCols)));
+            const cellBiome = biomeGrid[br * gridCols + bc];
+            if (cellBiome && cellBiome !== biome) {
+              ctx.fillStyle =
+                cellBiome === 'desert'
+                  ? '#302719'
+                  : cellBiome === 'tundra'
+                    ? '#242c33'
+                    : cellBiome === 'mountain'
+                      ? '#282c30'
+                      : cellBiome === 'forest'
+                        ? '#111b14'
+                        : '#162018';
+              ctx.fillRect(px, py, step, step);
+            }
           }
         }
       }
@@ -128,26 +169,40 @@ export const TacticalMinimap: React.FC<TacticalMinimapProps> = ({
         }
       }
 
-      // Crisp frontline border strokes
-      ctx.lineWidth = 1;
-      for (let r = 0; r < gridRows; r++) {
-        for (let c = 0; c < gridCols; c++) {
-          const val = territoryGrid[r * gridCols + c];
-          if (val === 0) continue;
-          ctx.strokeStyle = val === 1 ? natoStroke : pactStroke;
-          const px = c * cw;
-          const py = r * ch;
-          if (c + 1 < gridCols && territoryGrid[r * gridCols + (c + 1)] !== val) {
-            ctx.beginPath();
-            ctx.moveTo(px + cw, py);
-            ctx.lineTo(px + cw, py + ch);
-            ctx.stroke();
-          }
-          if (r + 1 < gridRows && territoryGrid[(r + 1) * gridCols + c] !== val) {
-            ctx.beginPath();
-            ctx.moveTo(px, py + ch);
-            ctx.lineTo(px + cw, py + ch);
-            ctx.stroke();
+      // Real International Borders from GS Vector Polygons (with cell frontier fallback)
+      const borders = strategicContext?.linkedBorders;
+      if (borders && borders.length > 0) {
+        ctx.save();
+        ctx.lineWidth = 1;
+        for (const seg of borders) {
+          ctx.strokeStyle = seg.isHostile ? 'rgba(248, 113, 113, 0.85)' : 'rgba(226, 232, 240, 0.58)';
+          ctx.beginPath();
+          ctx.moveTo(toMx(seg.x1), toMy(seg.z1));
+          ctx.lineTo(toMx(seg.x2), toMy(seg.z2));
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else {
+        ctx.lineWidth = 1;
+        for (let r = 0; r < gridRows; r++) {
+          for (let c = 0; c < gridCols; c++) {
+            const val = territoryGrid[r * gridCols + c];
+            if (val === 0) continue;
+            ctx.strokeStyle = val === 1 ? natoStroke : pactStroke;
+            const px = c * cw;
+            const py = r * ch;
+            if (c + 1 < gridCols && territoryGrid[r * gridCols + (c + 1)] !== val) {
+              ctx.beginPath();
+              ctx.moveTo(px + cw, py);
+              ctx.lineTo(px + cw, py + ch);
+              ctx.stroke();
+            }
+            if (r + 1 < gridRows && territoryGrid[(r + 1) * gridCols + c] !== val) {
+              ctx.beginPath();
+              ctx.moveTo(px, py + ch);
+              ctx.lineTo(px + cw, py + ch);
+              ctx.stroke();
+            }
           }
         }
       }
@@ -336,17 +391,20 @@ export const TacticalMinimap: React.FC<TacticalMinimapProps> = ({
       ctx.fillRect(toMx(sec.x) - 1.5, toMy(sec.z) - 1.5, 3, 3);
     }
 
-    // Unit Blips
+    // Unit Blips (using exact owning country colorRgb when available)
     for (const b of blips) {
       const bx = toMx(b.x);
       const by = toMy(b.z);
+      const cRgb = b.colorRgb ? liftRgb(b.colorRgb) : null;
       ctx.fillStyle = b.selected
         ? '#fde047'
-        : b.faction === 'NEUTRAL'
-          ? '#94a3b8'
-          : b.faction === 'NATO'
-            ? `rgb(${natoRgb[0]}, ${natoRgb[1]}, ${natoRgb[2]})`
-            : `rgb(${pactRgb[0]}, ${pactRgb[1]}, ${pactRgb[2]})`;
+        : cRgb
+          ? `rgb(${cRgb[0]}, ${cRgb[1]}, ${cRgb[2]})`
+          : b.faction === 'NEUTRAL'
+            ? '#94a3b8'
+            : b.faction === 'NATO'
+              ? `rgb(${natoRgb[0]}, ${natoRgb[1]}, ${natoRgb[2]})`
+              : `rgb(${pactRgb[0]}, ${pactRgb[1]}, ${pactRgb[2]})`;
       if (b.category === 'HEL') {
         ctx.beginPath();
         ctx.moveTo(bx, by - 2.4);

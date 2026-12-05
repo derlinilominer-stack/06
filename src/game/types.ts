@@ -36,8 +36,10 @@ export interface LinkedTroopSpawn {
   specId: string;
   side: 'PLAYER' | 'ENEMY' | 'NEUTRAL';
   countryId: number;
+  countryName?: string;
   countryShortCode: string;
   colorRgb: [number, number, number];
+  gsDivisionLabel?: string;
   rtsX: number;
   rtsZ: number;
   yaw: number;
@@ -59,6 +61,7 @@ export interface LinkedLandmarkSite {
   isCapital?: boolean;
   buildingLevel?: number;
   isUsaInstallation?: boolean;
+  cityId?: string;
 }
 
 export interface LinkedNavyUnit {
@@ -134,6 +137,11 @@ export interface SectorState {
   captureProgress: number; // -100 (PACT) to +100 (NATO)
   incomeRate: number;
   vpValue: number;
+  ownerCountryId?: number;
+  ownerCountryName?: string;
+  ownerShortCode?: string;
+  colorRgb?: [number, number, number];
+  cityId?: string;
 }
 
 export interface UnitHudSummary {
@@ -162,6 +170,11 @@ export interface UnitHudSummary {
   kills: number;
   x: number;
   z: number;
+  countryId?: number;
+  countryName?: string;
+  countryShortCode?: string;
+  colorRgb?: [number, number, number];
+  gsDivisionLabel?: string;
 }
 
 export interface MinimapBlip {
@@ -170,6 +183,8 @@ export interface MinimapBlip {
   faction: Faction | 'NEUTRAL';
   category: UnitCategory;
   selected: boolean;
+  countryId?: number;
+  colorRgb?: [number, number, number];
 }
 
 export interface WorldLabel {
@@ -177,7 +192,7 @@ export interface WorldLabel {
   screenX: number;
   screenY: number;
   visible: boolean;
-  kind: 'SECTOR' | 'UNIT';
+  kind: 'SECTOR' | 'UNIT' | 'NAVY';
   title: string;
   sub?: string;
   faction: Faction | 'NEUTRAL';
@@ -187,8 +202,18 @@ export interface WorldLabel {
   selected?: boolean;
   isCommand?: boolean;
   supplyCut?: boolean;
+  countryId?: number;
+  countryName?: string;
   countryShortCode?: string;
+  colorRgb?: [number, number, number];
+  gsDivisionLabel?: string;
   isNeutralForeign?: boolean;
+  ownerCountryId?: number;
+  ownerCountryName?: string;
+  ownerShortCode?: string;
+  inCombat?: boolean;
+  isSubmarine?: boolean;
+  shipCount?: number;
 }
 
 export interface FastLabelPosition {
@@ -196,7 +221,7 @@ export interface FastLabelPosition {
   screenX: number;
   screenY: number;
   visible: boolean;
-  kind: 'SECTOR' | 'UNIT';
+  kind: 'SECTOR' | 'UNIT' | 'NAVY';
 }
 
 export type GamePhase = 'TITLE' | 'PLAYING' | 'VICTORY' | 'DEFEAT';
@@ -208,6 +233,8 @@ export type ActiveCursorMode =
   | 'REVERSE'
   | 'FIRE_POS'
   | 'DEPLOY';
+
+export type RtsTouchMode = 'select' | 'pan' | 'order' | 'attack_move';
 
 export interface StrategicBattleContext {
   sectorTitle: string;
@@ -242,8 +269,14 @@ export interface StrategicBattleContext {
   } | null;
   isFullyUnscouted: boolean;
   sampledTerritoryGrid: number[];
+  sampledCountryIdGrid?: number[];
   scoutedGrid: number[]; // 1 = scouted by player/recon/radar, 0 = unscouted Fog of War
   waterGrid: number[]; // 1 = ocean/sea water, 0 = land
+  waterMaskCols?: number;
+  waterMaskRows?: number;
+  waterMask?: number[]; // High-res ocean/sea mask over WORLD_HALF_W/H
+  biomeGrid?: TacticalBiomeKind[]; // 42x28 per-cell real GS biomes
+  linkedBorders?: Array<{ x1: number; z1: number; x2: number; z2: number; isHostile: boolean }>;
   dominantBiome: TacticalBiomeKind;
   landmarks: TacticalLandmarkFlags;
   linkedTroops: LinkedTroopSpawn[];
@@ -251,6 +284,8 @@ export interface StrategicBattleContext {
   linkedNavies: LinkedNavyUnit[];
   sunPhase: number; // [0..1) local solar cycle phase
   dayNightEnabled: boolean;
+  gsDateLabel?: string;
+  gsTotalDays?: number;
   allowTacticalReinforce: boolean;
   playerSpawnAnchor: { x: number; z: number; yaw: number; edgeX: number; edgeZ: number };
   enemySpawnAnchor: { x: number; z: number; yaw: number; edgeX: number; edgeZ: number };
@@ -317,6 +352,36 @@ export interface HudSnapshot {
   camDistance?: number;
   zoomOutEscapeProgress?: number;
   localSolarHour?: number;
+  gsDateLabel?: string;
   biomeLabel?: string;
   fogCoveragePct?: number;
+  touchMode?: RtsTouchMode;
+  selectedNavySummary?: {
+    id: string;
+    name: string;
+    flagshipClass: string;
+    shipCount: number;
+    hp: number;
+    maxHp: number;
+    side: 'PLAYER' | 'ENEMY' | 'NEUTRAL';
+    inCombat: boolean;
+    isSubmarine: boolean;
+    x: number;
+    z: number;
+  } | null;
+  thirdPerson?: {
+    active: boolean;
+    mode: 'VEHICLE' | 'HELICOPTER' | 'INFANTRY' | 'MARINE_DECK' | 'WARSHIP_HELM';
+    entityId: string;
+    entityName: string;
+    hp: number;
+    maxHp: number;
+    ammo: number;
+    maxAmmo: number;
+    altitude?: number;
+    speedKph: number;
+    weaponCooldownRatio: number;
+    canManDeckGun?: boolean;
+    inCombat?: boolean;
+  } | null;
 }

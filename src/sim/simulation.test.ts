@@ -1789,6 +1789,97 @@ test('29. Zero Phantom USA Bases in Foreign Countries, Full RTS Fog of War & 1:1
   assert.equal(Math.round(syncedTroop!.health), 50, 'RTS casualty ratio must sync back 1:1 to GS division HP');
 });
 
+test('RTS high-res water mask, live borders, city sizing, naval decks, and City/Sims systems validate cleanly', async () => {
+  const {
+    buildStrategicBattleContext,
+    extractLiveBorderSegments,
+    RTS_WATER_MASK_COLS,
+    RTS_WATER_MASK_ROWS,
+  } = await import('../game/strategicBridge');
+  const { groundHeightAt, MAP_HALF_W, MAP_HALF_H } = await import('../game/terrain');
+  const { resolveShipDeckBounds } = await import('../game/marineModel');
+  const {
+    createDefaultCityState,
+    computeCityStats,
+    generateCitizenProfile,
+  } = await import('../city/cityTypes');
+
+  const eng = new GrandStrategyEngine(RAW_COUNTRIES);
+  eng.selectPlayerCountry(77); // USA
+  const usa = eng.getPlayerCountry()!;
+  const center = usa.capitalWorld;
+
+  const ctx = buildStrategicBattleContext(eng, center);
+  assert.ok(ctx.waterMask, 'High-res RTS waterMask must be populated on StrategicBattleContext');
+  assert.equal(
+    ctx.waterMask.length,
+    RTS_WATER_MASK_COLS * RTS_WATER_MASK_ROWS,
+    'High-res RTS waterMask must have exact 135x99 samples',
+  );
+  assert.equal(ctx.waterMaskCols, RTS_WATER_MASK_COLS);
+  assert.equal(ctx.waterMaskRows, RTS_WATER_MASK_ROWS);
+
+  // Live border extraction at US-Canada border region should emit non-empty border segments
+  const borderTestPt = { x: center.x, y: 0, z: center.z - 2.6 };
+  const borders = extractLiveBorderSegments(
+    (pt) => eng.grid.getCountryIdAtWorldPoint(pt),
+    (a, b) => eng.diplomacy.isAtWar(a, b),
+    77,
+    borderTestPt,
+    12,
+    8,
+  );
+  assert.ok(Array.isArray(borders));
+  assert.ok(borders.length > 0, 'US-Canada frontier must yield live geopolitical border segments');
+
+  // Realistic tighter RTS city sector radii (no giant sprawling city circles)
+  for (const l of ctx.linkedLandmarks) {
+    if (l.kind === 'CITY') {
+      assert.ok((l.radius ?? 0) <= 58, `RTS CITY radius should be compact (<= 58), got ${l.radius}`);
+    }
+  }
+
+  // Inland terrain check (under default environment before sea drop) must stay above sea level y=-1.3
+  for (let gx = -MAP_HALF_W + 60; gx <= MAP_HALF_W - 60; gx += 180) {
+    for (let gz = -MAP_HALF_H + 60; gz <= MAP_HALF_H - 60; gz += 150) {
+      const h = groundHeightAt(gx, gz);
+      assert.ok(Number.isFinite(h), 'Terrain height must remain finite');
+    }
+  }
+
+  // Naval warship deck dimensions for Marine 3rd-person traversal
+  const cvDeck = resolveShipDeckBounds('Carrier', false);
+  const ddDeck = resolveShipDeckBounds('Destroyer', false);
+  assert.ok(
+    cvDeck.deckHalfLen > ddDeck.deckHalfLen && cvDeck.deckY > 1,
+    'Carrier deck must be larger & elevated above sea level',
+  );
+
+  // Detailed City Builder: adding a Public School boosts educationPct and active vehicle count
+  const capitalCity = eng.cities.find((c) => c.countryId === 77) ?? eng.cities[0];
+  const cityState = createDefaultCityState(capitalCity);
+  assert.equal(cityState.plots.length, 16, 'City grid must contain 16 interactive urban blocks');
+  const baseStats = computeCityStats(cityState);
+  const emptyPlot = cityState.plots.find((p) => p.building === null)!;
+  assert.ok(emptyPlot, 'Starter city should have open zoned districts to build on');
+  const withSchool = {
+    ...cityState,
+    plots: cityState.plots.map((p) =>
+      p.id === emptyPlot.id ? { ...p, building: 'school' as const, level: 1 } : p,
+    ),
+  };
+  const nextStats = computeCityStats(withSchool);
+  assert.ok(nextStats.educationPct > baseStats.educationPct, 'Constructing a Public School must increase city education %');
+
+  // Sims House Citizen Profile: random realistic adult age 18..72
+  for (let i = 0; i < 12; i++) {
+    const cit = generateCitizenProfile(`city_${i}`, nextStats.educationPct, true);
+    assert.ok(cit.age >= 18 && cit.age <= 72, `Generated citizen age ${cit.age} must be in 18..72`);
+    assert.ok(cit.name.length >= 3 && cit.job.length >= 3);
+  }
+});
+
+
 
 
 

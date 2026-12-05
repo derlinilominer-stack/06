@@ -38,6 +38,7 @@ import { Hoi4NatoSymbol } from './components/Hoi4NatoSymbol';
 import { InfluenceModal } from './components/InfluenceModal';
 import { MultiplayerLobbyModal } from './components/MultiplayerLobbyModal';
 import { IntelligenceModal, NuclearModal } from './components/NuclearAndIntelModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PerformanceSettingsModal } from './components/PerformanceSettingsModal';
 import { SoundAndMusicEngine } from './audio/SoundAndMusicEngine';
 import {
@@ -60,6 +61,8 @@ import { CampaignStartConfig, TitleScreen } from './components/TitleScreen';
 import { TopCommandBar } from './components/TopCommandBar';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { BattleHud } from './components/BattleHud';
+import { CityAndSimsModal } from './components/CityAndSimsModal';
+import type { CitySaveState } from './city/cityTypes';
 import { WarnoEngine } from './game/engine';
 import {
   applyTacticalOutcomeToGrandStrategy,
@@ -150,6 +153,9 @@ export default function App() {
     w: number;
     h: number;
   } | null>(null);
+  const [openCityId, setOpenCityId] = useState<string | null>(null);
+  const citySavesRef = useRef<Record<string, CitySaveState>>({});
+  const cityPausedGsRef = useRef(false);
 
   const [ready, setReady] = useState(false);
   const [bootSplashAccepted, setBootSplashAccepted] = useState(false);
@@ -262,6 +268,34 @@ export default function App() {
     setTick((t) => (t + 1) % 1000000);
   }, []);
 
+  const openOwnedCityModal = useCallback((cityId: string) => {
+    const eng = engineRef.current;
+    if (!eng || !eng.hasPickedCountry) return;
+    const targetCity = eng.cities.find(
+      (c) => c.id === cityId && c.countryId === eng.playerCountryId,
+    );
+    if (!targetCity) return;
+    if (!eng.isPaused()) {
+      eng.pushPauseReason('manual');
+      cityPausedGsRef.current = true;
+    } else {
+      cityPausedGsRef.current = false;
+    }
+    setActiveModal('none');
+    setOpenCityId(targetCity.id);
+    forceRefresh();
+  }, [forceRefresh]);
+
+  const closeOwnedCityModal = useCallback(() => {
+    setOpenCityId(null);
+    const eng = engineRef.current;
+    if (eng && cityPausedGsRef.current) {
+      eng.popPauseReason('manual');
+      cityPausedGsRef.current = false;
+    }
+    forceRefresh();
+  }, [forceRefresh]);
+
   const handleToggleAudioMute = useCallback(() => {
     setAudioMuted((prev) => {
       const next = !prev;
@@ -339,6 +373,14 @@ export default function App() {
     const budgets = resolveRenderBudgets(next);
     engineRef.current?.setSimScalingMode(budgets.simScaling);
   }, []);
+
+  const handleToggleAndroidMode = useCallback(() => {
+    const cur = perfSettingsRef.current;
+    handleChangePerfSettings({
+      ...cur,
+      androidMode: !cur.androidMode,
+    });
+  }, [handleChangePerfSettings]);
 
   useEffect(() => {
     document.body.dataset.uiTheme = uiTheme;
@@ -493,16 +535,18 @@ export default function App() {
       perfSettingsRef.current
     );
     rtsEngineRef.current = engine;
+    engine.setOnOpenOwnedCity((cityId) => openOwnedCityModal(cityId));
 
     if (tacticalCtxRef.current) {
       engine.startStrategicBattle(tacticalCtxRef.current);
     }
 
     return () => {
+      engine.setOnOpenOwnedCity(undefined);
       engine.dispose();
       rtsEngineRef.current = null;
     };
-  }, [tacticalMounted, exitTacticalToStrategic]);
+  }, [tacticalMounted, exitTacticalToStrategic, openOwnedCityModal]);
 
   const mountNewCampaign = useCallback(
     (opts: {
@@ -568,6 +612,9 @@ export default function App() {
       scene.onStateDirty = () => forceRefresh();
       scene.onDeepZoomEnterTactical = (worldPos) => {
         enterTacticalFromWorld(worldPos);
+      };
+      scene.onPlayerCityClicked = (cityId) => {
+        openOwnedCityModal(cityId);
       };
 
       const defaultInspect =
@@ -915,8 +962,21 @@ export default function App() {
   const activeMpCode =
     mpClientRef.current?.room?.status === 'playing' ? mpClientRef.current.room.code : null;
 
+  const activePresetLabel =
+    perfSettings.preset === 'potato'
+      ? 'Potato / A06'
+      : perfSettings.preset === 'super_fps'
+        ? 'Super FPS'
+        : perfSettings.preset === 'super_max'
+          ? 'Super Max'
+          : perfSettings.preset === 'ultra'
+            ? 'Ultra'
+            : 'Balanced';
+
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#07101c] text-slate-100">
+      <OfflineIndicator />
+
       {/* 1. 3D Grand Strategy World Canvas Mount */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full" />
 
@@ -935,6 +995,10 @@ export default function App() {
               engine={rtsEngineRef.current}
               selectionBox={rtsSelectionBox}
               labelSyncHandlerRef={rtsLabelSyncRef}
+              androidMode={Boolean(perfSettings.androidMode)}
+              activePresetId={perfSettings.preset}
+              onToggleAndroidMode={handleToggleAndroidMode}
+              onOpenPerformance={() => setShowPerfModal(true)}
               onRequestExitToGs={() => exitTacticalToStrategic()}
             />
           )}
@@ -985,43 +1049,73 @@ export default function App() {
                     ? 'bg-rose-950/85 text-rose-200 border border-rose-400/70'
                     : lbl.isSelected
                       ? 'bg-amber-950/85 text-amber-200 border border-amber-400/70'
-                      : 'text-slate-100/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]'
+                      : 'text-slate-100/85 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]'
               }`}
             >
               {lbl.name}
             </div>
           ))}
 
-          {overlayFrame.cities.map((ct) => (
-            <div
-              key={ct.id}
-              data-oid={`ct:${ct.id}`}
-              style={{
-                left: 0,
-                top: 0,
-                transform: `translate3d(${ct.x.toFixed(1)}px, ${(ct.y - 10).toFixed(1)}px, 0) translate(-50%, -50%)`,
-                willChange: 'transform',
-              }}
-              className="absolute pointer-events-none flex items-center gap-1 whitespace-nowrap"
-            >
-              {ct.isCapital ? (
-                <Star className="w-2.5 h-2.5 text-amber-300 fill-amber-300 shrink-0" />
-              ) : (
-                <span className="w-1.5 h-1.5 bg-slate-200 border border-slate-900 shrink-0" />
-              )}
-              <span
-                className={`text-[9.5px] font-medium tracking-wide drop-shadow-[0_1px_2px_rgba(0,0,0,0.98)] ${
-                  ct.isCapital
-                    ? ct.isPlayer
-                      ? 'text-amber-200 font-bold'
-                      : 'text-slate-100 font-semibold'
-                    : 'text-slate-300/90'
-                }`}
+          {overlayFrame.cities.map((ct) =>
+            ct.isPlayer ? (
+              <button
+                key={ct.id}
+                type="button"
+                data-oid={`ct:${ct.id}`}
+                data-testid={`gs-owned-city-${ct.id}`}
+                style={{
+                  left: 0,
+                  top: 0,
+                  transform: `translate3d(${ct.x.toFixed(1)}px, ${(ct.y - 6).toFixed(1)}px, 0) translate(-50%, -50%)`,
+                  willChange: 'transform',
+                }}
+                title={`Manage ${ct.name} (3D City & Sims Mode)`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openOwnedCityModal(ct.id);
+                }}
+                className="pointer-events-auto absolute flex items-center gap-1 whitespace-nowrap px-1.5 py-0.5 rounded-[2px] bg-[#0b1622]/90 border border-amber-400/75 hover:border-amber-300 hover:bg-[#132336] cursor-pointer shadow-sm"
               >
-                {ct.name}
-              </span>
-            </div>
-          ))}
+                {ct.isCapital ? (
+                  <Star className="w-2.5 h-2.5 text-amber-300 fill-amber-300 shrink-0" />
+                ) : (
+                  <span className="w-1.5 h-1.5 bg-amber-300 border border-slate-900 shrink-0" />
+                )}
+                <span className="text-[9.5px] font-bold tracking-wide text-amber-200 [text-shadow:0_1px_2px_rgba(0,0,0,0.98)]">
+                  {ct.name}
+                </span>
+                <span className="text-[8px] font-mono-num uppercase px-1 bg-sky-900 text-sky-200 border border-sky-400/60">
+                  City
+                </span>
+              </button>
+            ) : (
+              <div
+                key={ct.id}
+                data-oid={`ct:${ct.id}`}
+                style={{
+                  left: 0,
+                  top: 0,
+                  transform: `translate3d(${ct.x.toFixed(1)}px, ${(ct.y - 6).toFixed(1)}px, 0) translate(-50%, -50%)`,
+                  willChange: 'transform',
+                }}
+                className="absolute pointer-events-none flex items-center gap-1 whitespace-nowrap"
+              >
+                {ct.isCapital ? (
+                  <Star className="w-2.5 h-2.5 text-amber-300 fill-amber-300 shrink-0" />
+                ) : (
+                  <span className="w-1.5 h-1.5 bg-slate-200 border border-slate-900 shrink-0" />
+                )}
+                <span
+                  className={`text-[9.5px] font-medium tracking-wide [text-shadow:0_1px_2px_rgba(0,0,0,0.98)] ${
+                    ct.isCapital ? 'text-slate-100 font-semibold' : 'text-slate-300/90'
+                  }`}
+                >
+                  {ct.name}
+                </span>
+              </div>
+            ),
+          )}
 
           {overlayFrame.facilities.map((fac) => {
             const meta =
@@ -1364,7 +1458,10 @@ export default function App() {
         <TitleScreen
           initialConfig={campaignConfig}
           uiTheme={uiTheme}
+          androidMode={Boolean(perfSettings.androidMode)}
+          activePresetLabel={activePresetLabel}
           onChangeUiTheme={handleChangeUiTheme}
+          onToggleAndroidMode={handleToggleAndroidMode}
           rawCountries={rawCountriesRef.current ?? undefined}
           onStartSingleplayer={handleStartSingleplayer}
           onStartTutorial={handleStartTutorial}
@@ -1411,7 +1508,9 @@ export default function App() {
             tutorialOpen={tutorialOpen}
             isRtsMode={eng.isRtsMode}
             androidMode={Boolean(perfSettings.androidMode)}
+            activePresetId={perfSettings.preset}
             multiplayerRoomCode={activeMpCode}
+            onToggleAndroidMode={handleToggleAndroidMode}
             onTogglePause={() => {
               eng.toggleManualPause();
               forceRefresh();
@@ -1855,6 +1954,43 @@ export default function App() {
           onClose={() => setShowPerfModal(false)}
         />
       )}
+      {/* Detailed 3D City & Sims Interior Mode (opened by clicking any player-owned city) */}
+      {openCityId && eng && (() => {
+        const activeCity = eng.cities.find(
+          (c) => c.id === openCityId && c.countryId === eng.playerCountryId,
+        );
+        if (!activeCity) return null;
+        const playerCountry = eng.getPlayerCountry();
+        return (
+          <CityAndSimsModal
+            city={activeCity}
+            countryName={playerCountry?.name ?? 'Your Nation'}
+            countryColorRgb={playerCountry?.colorRgb ?? [56, 189, 248]}
+            treasury={playerCountry?.treasury ?? 0}
+            savedState={citySavesRef.current[activeCity.id]}
+            androidMode={Boolean(perfSettings.androidMode)}
+            perfSettings={perfSettings}
+            onUpdateTreasury={(delta) => {
+              const p = engineRef.current?.getPlayerCountry();
+              if (p) {
+                p.treasury = Math.max(0, p.treasury + delta);
+                forceRefresh();
+              }
+            }}
+            onUpdateCityPopulation={(cid, newPopM) => {
+              const ct = engineRef.current?.cities.find((c) => c.id === cid);
+              if (ct) {
+                ct.populationM = newPopM;
+                forceRefresh();
+              }
+            }}
+            onSaveCityState={(nextState) => {
+              citySavesRef.current[nextState.cityId] = nextState;
+            }}
+            onClose={closeOwnedCityModal}
+          />
+        );
+      })()}
     </div>
   );
 }

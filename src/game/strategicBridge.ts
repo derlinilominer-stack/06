@@ -1,15 +1,17 @@
 import { getRealFlagUrl } from '../data/flagAssets';
 import { sampleBiomeKindAtLatLon } from '../render/ProceduralWorldTerrain';
 import {
+  latLonToUV,
   MAP_LAT_SPAN,
   MAP_LAT_TOP,
   MAP_LON_MIN,
   MAP_LON_SPAN,
+  uvToWorldXZ,
   worldXZToUV,
 } from '../sim/countryGeoData';
 import type { GrandStrategyEngine } from '../sim/gameEngine';
 import { BuildKind, CwIdeology, DivisionType, Vec3 } from '../sim/types';
-import { GRID_COLS, GRID_ROWS, MAP_HALF_H, MAP_HALF_W } from './terrain';
+import { GRID_COLS, GRID_ROWS, MAP_HALF_H, MAP_HALF_W, WORLD_HALF_H, WORLD_HALF_W } from './terrain';
 import type {
   Faction,
   LinkedLandmarkSite,
@@ -80,6 +82,32 @@ function resolveSpecIdForGsDivision(divisionType: DivisionType, faction: Faction
     case DivisionType.Infantry:
     default:
       return 'pact_inf';
+  }
+}
+
+export function getGsDivisionLabel(divisionType: DivisionType): string {
+  switch (divisionType) {
+    case DivisionType.HeavyTank:
+      return 'Heavy Armor';
+    case DivisionType.Tank:
+      return 'Armor';
+    case DivisionType.Mechanized:
+      return 'Mech Inf';
+    case DivisionType.Motorized:
+      return 'Motorized';
+    case DivisionType.Paratroopers:
+      return 'Airborne';
+    case DivisionType.SpecialForces:
+      return 'SpecOps';
+    case DivisionType.Artillery:
+      return 'SPG / Art';
+    case DivisionType.RocketArtillery:
+      return 'MLRS';
+    case DivisionType.Heli:
+      return 'Attack Heli';
+    case DivisionType.Infantry:
+    default:
+      return 'Infantry';
   }
 }
 
@@ -169,6 +197,198 @@ function sampleDominantBiome(
   return best;
 }
 
+export const RTS_WATER_MASK_COLS = 135;
+export const RTS_WATER_MASK_ROWS = 99;
+
+export function sampleHighResWaterMask(
+  isLandFn: (pt: Vec3) => boolean,
+  worldPoint: Vec3,
+  worldSpanX: number,
+  worldSpanZ: number,
+  cols = RTS_WATER_MASK_COLS,
+  rows = RTS_WATER_MASK_ROWS,
+): number[] {
+  const fullSpanX = worldSpanX * (WORLD_HALF_W / MAP_HALF_W);
+  const fullSpanZ = worldSpanZ * (WORLD_HALF_H / MAP_HALF_H);
+  const mask = new Array<number>(cols * rows).fill(0);
+  for (let r = 0; r < rows; r++) {
+    const wz = worldPoint.z + ((r + 0.5) / rows - 0.5) * fullSpanZ;
+    for (let c = 0; c < cols; c++) {
+      const wx = worldPoint.x + ((c + 0.5) / cols - 0.5) * fullSpanX;
+      mask[r * cols + c] = isLandFn({ x: wx, y: 0, z: wz }) ? 0 : 1;
+    }
+  }
+  return mask;
+}
+
+export function extractLiveBorderSegments(
+  getCidFn: (pt: Vec3) => number,
+  areAtWarFn: (a: number, b: number) => boolean,
+  playerCountryId: number,
+  worldPoint: Vec3,
+  worldSpanX: number,
+  worldSpanZ: number,
+  cols = 120,
+  rows = 88,
+): Array<{ x1: number; z1: number; x2: number; z2: number; isHostile: boolean }> {
+  const fullSpanX = worldSpanX * (WORLD_HALF_W / MAP_HALF_W);
+  const fullSpanZ = worldSpanZ * (WORLD_HALF_H / MAP_HALF_H);
+  const cids = new Int32Array(cols * rows);
+  for (let r = 0; r < rows; r++) {
+    const wz = worldPoint.z + ((r + 0.5) / rows - 0.5) * fullSpanZ;
+    for (let c = 0; c < cols; c++) {
+      const wx = worldPoint.x + ((c + 0.5) / cols - 0.5) * fullSpanX;
+      cids[r * cols + c] = getCidFn({ x: wx, y: 0, z: wz });
+    }
+  }
+
+  const cellW = (WORLD_HALF_W * 2) / cols;
+  const cellH = (WORLD_HALF_H * 2) / rows;
+  const toVertKey = (ix: number, iz: number) => `${ix},${iz}`;
+
+  interface RawEdge {
+    ax: number;
+    az: number;
+    bx: number;
+    bz: number;
+    ka: string;
+    kb: string;
+    isHostile: boolean;
+  }
+
+  const pairBuckets = new Map<string, RawEdge[]>();
+  const addEdge = (c1: number, c2: number, ix1: number, iz1: number, ix2: number, iz2: number) => {
+    if (c1 < 0 || c2 < 0 || c1 === c2) return;
+    const minC = c1 < c2 ? c1 : c2;
+    const maxC = c1 < c2 ? c2 : c1;
+    const pairKey = `${minC}:${maxC}`;
+    const hostile =
+      areAtWarFn(playerCountryId, c1) ||
+      areAtWarFn(playerCountryId, c2) ||
+      areAtWarFn(c1, c2);
+    let arr = pairBuckets.get(pairKey);
+    if (!arr) {
+      arr = [];
+      pairBuckets.set(pairKey, arr);
+    }
+    arr.push({
+      ax: -WORLD_HALF_W + ix1 * cellW,
+      az: -WORLD_HALF_H + iz1 * cellH,
+      bx: -WORLD_HALF_W + ix2 * cellW,
+      bz: -WORLD_HALF_H + iz2 * cellH,
+      ka: toVertKey(ix1, iz1),
+      kb: toVertKey(ix2, iz2),
+      isHostile: hostile,
+    });
+  };
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cur = cids[r * cols + c];
+      if (c + 1 < cols) {
+        const right = cids[r * cols + c + 1];
+        if (cur !== right) addEdge(cur, right, c + 1, r, c + 1, r + 1);
+      }
+      if (r + 1 < rows) {
+        const down = cids[(r + 1) * cols + c];
+        if (cur !== down) addEdge(cur, down, c, r + 1, c + 1, r + 1);
+      }
+    }
+  }
+
+  const out: Array<{ x1: number; z1: number; x2: number; z2: number; isHostile: boolean }> = [];
+  for (const edges of pairBuckets.values()) {
+    const adj = new Map<string, number[]>();
+    for (let i = 0; i < edges.length; i++) {
+      const e = edges[i];
+      let aList = adj.get(e.ka);
+      if (!aList) {
+        aList = [];
+        adj.set(e.ka, aList);
+      }
+      aList.push(i);
+      let bList = adj.get(e.kb);
+      if (!bList) {
+        bList = [];
+        adj.set(e.kb, bList);
+      }
+      bList.push(i);
+    }
+
+    const used = new Uint8Array(edges.length);
+    for (let i = 0; i < edges.length; i++) {
+      if (used[i]) continue;
+      used[i] = 1;
+      const first = edges[i];
+      const poly: Array<{ x: number; z: number }> = [
+        { x: first.ax, z: first.az },
+        { x: first.bx, z: first.bz },
+      ];
+      let headKey = first.ka;
+      let tailKey = first.kb;
+
+      // Extend tail forward
+      while (true) {
+        const nextIdx = (adj.get(tailKey) ?? []).find((idx) => !used[idx]);
+        if (nextIdx === undefined) break;
+        used[nextIdx] = 1;
+        const ne = edges[nextIdx];
+        if (ne.ka === tailKey) {
+          poly.push({ x: ne.bx, z: ne.bz });
+          tailKey = ne.kb;
+        } else {
+          poly.push({ x: ne.ax, z: ne.az });
+          tailKey = ne.ka;
+        }
+      }
+
+      // Extend head backward
+      while (true) {
+        const prevIdx = (adj.get(headKey) ?? []).find((idx) => !used[idx]);
+        if (prevIdx === undefined) break;
+        used[prevIdx] = 1;
+        const pe = edges[prevIdx];
+        if (pe.kb === headKey) {
+          poly.unshift({ x: pe.ax, z: pe.az });
+          headKey = pe.ka;
+        } else {
+          poly.unshift({ x: pe.bx, z: pe.bz });
+          headKey = pe.kb;
+        }
+      }
+
+      // Smooth grid stair-steps cleanly while preserving junction endpoints
+      let smoothed = poly;
+      if (poly.length >= 3) {
+        const pass: Array<{ x: number; z: number }> = [poly[0]];
+        for (let k = 1; k < poly.length - 1; k++) {
+          const prev = poly[k - 1];
+          const cur = poly[k];
+          const nxt = poly[k + 1];
+          pass.push({
+            x: prev.x * 0.25 + cur.x * 0.5 + nxt.x * 0.25,
+            z: prev.z * 0.25 + cur.z * 0.5 + nxt.z * 0.25,
+          });
+        }
+        pass.push(poly[poly.length - 1]);
+        smoothed = pass;
+      }
+
+      for (let k = 0; k < smoothed.length - 1; k++) {
+        out.push({
+          x1: smoothed[k].x,
+          z1: smoothed[k].z,
+          x2: smoothed[k + 1].x,
+          z2: smoothed[k + 1].z,
+          isHostile: first.isHostile,
+        });
+        if (out.length >= 2400) return out;
+      }
+    }
+  }
+  return out;
+}
+
 export function buildStrategicBattleContext(
   engine: GrandStrategyEngine,
   worldPoint: Vec3,
@@ -192,16 +412,18 @@ export function buildStrategicBattleContext(
   const projectZ = (gsZ: number) =>
     clampVal(((gsZ - worldPoint.z) / worldSpanZ) * (MAP_HALF_H * 2), -MAP_HALF_H + 34, MAP_HALF_H - 34);
 
-  // 1. Sample 42x28 territory IDs, Fog-of-War status & Sea/Water coastline grid from Grand Strategy WorldMapGrid
+  // 1. Sample 42x28 territory IDs, Fog-of-War status, per-cell Biomes & Sea/Water coastline grid
   const sampledCids = new Int32Array(GRID_COLS * GRID_ROWS);
   const scoutedGrid = new Array<number>(GRID_COLS * GRID_ROWS).fill(1);
   const waterGrid = new Array<number>(GRID_COLS * GRID_ROWS).fill(0);
+  const biomeGrid = new Array<TacticalBiomeKind>(GRID_COLS * GRID_ROWS).fill('plains');
   const warCountryCounts = new Map<number, number>();
   const ownerCountryCounts = new Map<number, number>();
   const ownerCentroidSum = new Map<number, { sx: number; sz: number; count: number }>();
 
   const cellW = (MAP_HALF_W * 2) / GRID_COLS;
   const cellH = (MAP_HALF_H * 2) / GRID_ROWS;
+  const isLeonida = engine.grid.mapPreset === 'leonida';
   let waterCells = 0;
   let usaTerritoryCells = 0;
 
@@ -217,6 +439,21 @@ export function buildStrategicBattleContext(
       const idx = r * GRID_COLS + c;
       sampledCids[idx] = cid;
       scoutedGrid[idx] = engine.isWorldPointScoutedByPlayer(pt) ? 1 : 0;
+
+      const { u: bu, v: bv } = worldXZToUV(wx, wz);
+      const bLon = MAP_LON_MIN + bu * MAP_LON_SPAN;
+      const bLat = MAP_LAT_TOP - bv * MAP_LAT_SPAN;
+      const rawBiome = sampleBiomeKindAtLatLon(bLat, bLon, isLeonida);
+      biomeGrid[idx] =
+        rawBiome === 'forest' || rawBiome === 'rainforest'
+          ? 'forest'
+          : rawBiome === 'desert'
+            ? 'desert'
+            : rawBiome === 'tundra'
+              ? 'tundra'
+              : rawBiome === 'mountain'
+                ? 'mountain'
+                : 'plains';
 
       if (!isLand) {
         waterGrid[idx] = 1;
@@ -340,8 +577,10 @@ export function buildStrategicBattleContext(
       specId: resolveSpecIdForGsDivision(t.divisionType, unitFaction),
       side,
       countryId: t.ownerCountryId,
+      countryName: ownerRec?.name ?? 'Allied Force',
       countryShortCode: getCountryShortCode(ownerRec?.name ?? 'DIV'),
       colorRgb: ownerRec?.colorRgb ?? [148, 163, 184],
+      gsDivisionLabel: getGsDivisionLabel(t.divisionType),
       rtsX,
       rtsZ,
       yaw: t.rotationY,
@@ -407,12 +646,13 @@ export function buildStrategicBattleContext(
       name: city.name,
       rtsX: projectX(city.position.x),
       rtsZ: projectZ(city.position.z),
-      radius: isMajor ? (city.isCapital ? 84 : 70) : 52,
+      radius: isMajor ? (city.isCapital ? 48 : 40) : 30,
       ownerCountryId: city.countryId,
       ownerShortCode: getCountryShortCode(ownerRec?.name ?? 'CITY'),
       faction: resolveLandmarkFaction(city.countryId),
       colorRgb: ownerRec?.colorRgb ?? [148, 163, 184],
       isCapital: city.isCapital,
+      cityId: city.id,
     });
   }
 
@@ -752,6 +992,7 @@ export function buildStrategicBattleContext(
               ? 1.25
               : 1.0;
 
+    const ownerRec = engine.grid.getCountry(lm.ownerCountryId);
     return {
       id: lm.id,
       name: lm.name,
@@ -764,6 +1005,11 @@ export function buildStrategicBattleContext(
       captureProgress,
       incomeRate,
       vpValue: incomeRate,
+      ownerCountryId: lm.ownerCountryId,
+      ownerCountryName: ownerRec?.name ?? lm.ownerShortCode,
+      ownerShortCode: lm.ownerShortCode,
+      colorRgb: lm.colorRgb,
+      cityId: lm.cityId,
     };
   });
 
@@ -793,6 +1039,24 @@ export function buildStrategicBattleContext(
 
   const playerCpBonus = Math.min(450, playerDivs * 75);
   const enemyCpBonus = isAtWar ? Math.min(450, enemyDivs * 75) : 0;
+
+  // Sample high-resolution sea/coast mask covering full WORLD_HALF_W/H extent
+  const waterMask = sampleHighResWaterMask(
+    (pt) => engine.grid.isLandAtWorldPoint(pt),
+    worldPoint,
+    worldSpanX,
+    worldSpanZ,
+  );
+
+  // Extract live smoothed international frontiers directly from GS grid ownership (works in every scenario & war)
+  const linkedBorders = extractLiveBorderSegments(
+    (pt) => engine.grid.getCountryIdAtWorldPoint(pt),
+    (a, b) => a >= 0 && b >= 0 && engine.diplomacy.areEffectivelyAtWar(a, b, engine.alliances),
+    playerCountryId,
+    worldPoint,
+    worldSpanX,
+    worldSpanZ,
+  );
 
   // Compute local solar phase from GS totalDays & worldPoint longitude
   const { u } = worldXZToUV(worldPoint.x, worldPoint.z);
@@ -825,8 +1089,14 @@ export function buildStrategicBattleContext(
     localOwnerPresence,
     isFullyUnscouted,
     sampledTerritoryGrid,
+    sampledCountryIdGrid: Array.from(sampledCids),
     scoutedGrid,
     waterGrid,
+    waterMaskCols: RTS_WATER_MASK_COLS,
+    waterMaskRows: RTS_WATER_MASK_ROWS,
+    waterMask,
+    biomeGrid,
+    linkedBorders,
     dominantBiome,
     landmarks,
     linkedTroops,
@@ -834,6 +1104,8 @@ export function buildStrategicBattleContext(
     linkedNavies,
     sunPhase,
     dayNightEnabled,
+    gsDateLabel: engine.getFormattedDate(),
+    gsTotalDays: engine.totalDays,
     allowTacticalReinforce: isAtWar,
     playerSpawnAnchor: { x: px, z: pz, yaw: playerYaw, edgeX: pEdge.edgeX, edgeZ: pEdge.edgeZ },
     enemySpawnAnchor: { x: ex, z: ez, yaw: enemyYaw, edgeX: eEdge.edgeX, edgeZ: eEdge.edgeZ },

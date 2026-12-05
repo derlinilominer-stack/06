@@ -124,7 +124,7 @@ export const PerformanceSettingsModal: React.FC<PerformanceSettingsModalProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/75">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-1.5 sm:p-4 bg-black/75">
       <div className="w-full max-w-2xl 2xl:max-w-3xl hoi-panel-brass rounded-none overflow-hidden max-h-[94dvh] sm:max-h-[92vh] flex flex-col">
         <div className="px-3 sm:px-4 py-2 sm:py-3 hoi-header flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">

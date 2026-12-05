@@ -65,6 +65,13 @@ export interface TacticalEnvironmentProfile {
   linkedLandmarks?: LinkedLandmarkSite[];
   linkedNavies?: LinkedNavyUnit[];
   waterGrid?: number[];
+  waterMaskCols?: number;
+  waterMaskRows?: number;
+  waterMask?: number[];
+  biomeGrid?: TacticalBiomeKind[];
+  sampledCountryIdGrid?: number[];
+  linkedBorders?: StrategicBattleContext['linkedBorders'];
+  manageNaviesExternally?: boolean;
 }
 
 export interface BattlefieldEnvironmentHandle {
@@ -116,22 +123,15 @@ const DENSE_FOREST_EXTRA_ZONES: ForestZone[] = [
 export const FOREST_ZONES: ForestZone[] = BASE_FOREST_ZONES;
 
 const DEFAULT_CITY_BUILDINGS: BuildingFootprint[] = [
-  { x: -148, z: -96, halfW: 11.5, halfD: 7.2, height: 15.0, kind: 'APARTMENT' },
-  { x: -112, z: -96, halfW: 9.5, halfD: 6.8, height: 12.5, kind: 'APARTMENT' },
-  { x: -148, z: -48, halfW: 10.5, halfD: 7.0, height: 13.5, kind: 'APARTMENT' },
-  { x: -112, z: -48, halfW: 9.2, halfD: 6.8, height: 17.5, kind: 'APARTMENT' },
-  { x: -42, z: -96, halfW: 11.0, halfD: 7.2, height: 14.2, kind: 'APARTMENT' },
-  { x: 4, z: -96, halfW: 9.2, halfD: 6.8, height: 11.8, kind: 'APARTMENT' },
-  { x: -38, z: -46, halfW: 7.5, halfD: 11.5, height: 28.0, kind: 'CHURCH' },
-  { x: 8, z: -46, halfW: 9.0, halfD: 6.8, height: 12.6, kind: 'APARTMENT' },
-  { x: -148, z: 46, halfW: 10.8, halfD: 7.2, height: 14.0, kind: 'APARTMENT' },
-  { x: -112, z: 48, halfW: 9.0, halfD: 6.8, height: 11.5, kind: 'APARTMENT' },
-  { x: -148, z: 92, halfW: 11.5, halfD: 7.4, height: 16.0, kind: 'APARTMENT' },
-  { x: -110, z: 92, halfW: 9.5, halfD: 7.0, height: 12.2, kind: 'APARTMENT' },
-  { x: -42, z: 46, halfW: 10.2, halfD: 6.8, height: 13.0, kind: 'APARTMENT' },
-  { x: 6, z: 48, halfW: 9.0, halfD: 6.8, height: 11.5, kind: 'APARTMENT' },
-  { x: -42, z: 92, halfW: 11.2, halfD: 7.2, height: 14.8, kind: 'APARTMENT' },
-  { x: 8, z: 94, halfW: 9.4, halfD: 6.8, height: 12.0, kind: 'APARTMENT' },
+  { x: -92, z: -24, halfW: 5.2, halfD: 3.6, height: 9.2, kind: 'APARTMENT' },
+  { x: -74, z: -24, halfW: 4.8, halfD: 3.4, height: 8.0, kind: 'APARTMENT' },
+  { x: -56, z: -24, halfW: 4.8, halfD: 3.4, height: 10.6, kind: 'APARTMENT' },
+  { x: -92, z: 0, halfW: 5.0, halfD: 3.5, height: 8.6, kind: 'APARTMENT' },
+  { x: -65, z: -1, halfW: 4.0, halfD: 5.4, height: 15.5, kind: 'CHURCH' },
+  { x: -42, z: 1, halfW: 4.6, halfD: 3.4, height: 8.2, kind: 'APARTMENT' },
+  { x: -90, z: 24, halfW: 5.0, halfD: 3.5, height: 9.6, kind: 'APARTMENT' },
+  { x: -70, z: 24, halfW: 4.6, halfD: 3.4, height: 8.0, kind: 'APARTMENT' },
+  { x: -46, z: 24, halfW: 4.8, halfD: 3.5, height: 8.8, kind: 'APARTMENT' },
 ];
 
 const DEFAULT_AIRPORT_BUILDINGS: BuildingFootprint[] = [
@@ -145,19 +145,19 @@ const DEFAULT_AIRPORT_BUILDINGS: BuildingFootprint[] = [
 ];
 
 const DEFAULT_VILLAGE_BUILDINGS: BuildingFootprint[] = [
-  { x: -462, z: 192, halfW: 7.2, halfD: 5.4, height: 7.8, kind: 'COTTAGE' },
-  { x: -420, z: 192, halfW: 6.8, halfD: 5.2, height: 7.4, kind: 'COTTAGE' },
-  { x: -462, z: 238, halfW: 9.5, halfD: 6.4, height: 8.8, kind: 'BARN' },
-  { x: -414, z: 238, halfW: 7.0, halfD: 5.4, height: 7.8, kind: 'COTTAGE' },
-  { x: -438, z: 258, halfW: 4.5, halfD: 4.5, height: 11.5, kind: 'SILO' },
-  { x: 406, z: -222, halfW: 7.2, halfD: 5.4, height: 7.8, kind: 'COTTAGE' },
-  { x: 452, z: -222, halfW: 6.8, halfD: 6.0, height: 17.0, kind: 'CHURCH' },
-  { x: 408, z: -176, halfW: 9.5, halfD: 6.4, height: 8.8, kind: 'BARN' },
-  { x: 454, z: -176, halfW: 7.2, halfD: 5.4, height: 7.6, kind: 'COTTAGE' },
-  { x: 378, z: 222, halfW: 9.8, halfD: 6.5, height: 8.8, kind: 'BARN' },
-  { x: 426, z: 222, halfW: 7.4, halfD: 5.4, height: 7.8, kind: 'COTTAGE' },
-  { x: 382, z: 268, halfW: 7.2, halfD: 5.4, height: 7.6, kind: 'COTTAGE' },
-  { x: 424, z: 268, halfW: 4.8, halfD: 4.8, height: 12.2, kind: 'SILO' },
+  { x: -446, z: 212, halfW: 3.6, halfD: 2.8, height: 5.0, kind: 'COTTAGE' },
+  { x: -426, z: 212, halfW: 3.5, halfD: 2.7, height: 4.8, kind: 'COTTAGE' },
+  { x: -446, z: 230, halfW: 4.6, halfD: 3.2, height: 5.6, kind: 'BARN' },
+  { x: -424, z: 230, halfW: 3.5, halfD: 2.8, height: 5.0, kind: 'COTTAGE' },
+  { x: -436, z: 221, halfW: 2.4, halfD: 2.4, height: 7.2, kind: 'SILO' },
+  { x: 422, z: -209, halfW: 3.6, halfD: 2.8, height: 5.0, kind: 'COTTAGE' },
+  { x: 444, z: -209, halfW: 3.5, halfD: 3.0, height: 10.5, kind: 'CHURCH' },
+  { x: 422, z: -191, halfW: 4.6, halfD: 3.2, height: 5.6, kind: 'BARN' },
+  { x: 444, z: -191, halfW: 3.6, halfD: 2.8, height: 4.8, kind: 'COTTAGE' },
+  { x: 394, z: 240, halfW: 4.6, halfD: 3.2, height: 5.6, kind: 'BARN' },
+  { x: 416, z: 240, halfW: 3.6, halfD: 2.8, height: 5.0, kind: 'COTTAGE' },
+  { x: 396, z: 258, halfW: 3.5, halfD: 2.8, height: 4.8, kind: 'COTTAGE' },
+  { x: 416, z: 258, halfW: 2.5, halfD: 2.5, height: 7.4, kind: 'SILO' },
 ];
 
 const DEFAULT_NUCLEAR_BUILDINGS: BuildingFootprint[] = [
@@ -180,19 +180,25 @@ let currentForestZones: ForestZone[] = BASE_FOREST_ZONES;
 let currentBuildings: BuildingFootprint[] = BUILDING_FOOTPRINTS;
 let currentAirfieldZones: RectZone[] = [{ x: -314, z: -280, halfW: 148, halfD: 68 }];
 let currentUrbanZones: RectZone[] = [
-  { x: -66, z: 0, halfW: 110, halfD: 136 },
-  { x: -435, z: 222, halfW: 49, halfD: 48 },
-  { x: 439, z: -199, halfW: 51, halfD: 47 },
-  { x: 411, z: 250, halfW: 51, halfD: 46 },
+  { x: -66, z: 0, halfW: 40, halfD: 34 },
+  { x: -435, z: 222, halfW: 24, halfD: 20 },
+  { x: 433, z: -199, halfW: 24, halfD: 20 },
+  { x: 405, z: 250, halfW: 24, halfD: 20 },
 ];
 let currentFlattenPads: Array<{ x: number; z: number; rad: number }> = [
   { x: -314, z: -280, rad: 140 },
   { x: 310, z: -270, rad: 92 },
-  { x: -65, z: 0, rad: 140 },
+  { x: -65, z: 0, rad: 54 },
 ];
 let currentRoadSegments: RoadSegment[] = [];
 let currentHasRiver = true;
 let currentWaterGrid: number[] | null = null;
+let currentWaterMask: number[] | null = null;
+let currentWaterMaskCols = 0;
+let currentWaterMaskRows = 0;
+let currentBiomeGrid: TacticalBiomeKind[] | null = null;
+let currentCountryIdGrid: number[] | null = null;
+let currentLinkedBorders: StrategicBattleContext['linkedBorders'] | null = null;
 let currentSeaRatio = 0;
 
 let currentLandmarks: TacticalLandmarkFlags = {
@@ -240,6 +246,28 @@ export function riverCenterX(z: number): number {
 }
 
 function sampleSeaWeight(x: number, z: number): number {
+  if (
+    currentWaterMask &&
+    currentWaterMaskCols >= 4 &&
+    currentWaterMaskRows >= 4 &&
+    currentWaterMask.length === currentWaterMaskCols * currentWaterMaskRows
+  ) {
+    const fx = ((x + WORLD_HALF_W) / (WORLD_HALF_W * 2)) * currentWaterMaskCols - 0.5;
+    const fz = ((z + WORLD_HALF_H) / (WORLD_HALF_H * 2)) * currentWaterMaskRows - 0.5;
+    const c0 = THREE.MathUtils.clamp(Math.floor(fx), 0, currentWaterMaskCols - 1);
+    const c1 = THREE.MathUtils.clamp(c0 + 1, 0, currentWaterMaskCols - 1);
+    const r0 = THREE.MathUtils.clamp(Math.floor(fz), 0, currentWaterMaskRows - 1);
+    const r1 = THREE.MathUtils.clamp(r0 + 1, 0, currentWaterMaskRows - 1);
+    const tx = THREE.MathUtils.clamp(fx - c0, 0, 1);
+    const tz = THREE.MathUtils.clamp(fz - r0, 0, 1);
+    const v00 = currentWaterMask[r0 * currentWaterMaskCols + c0] ?? 0;
+    const v10 = currentWaterMask[r0 * currentWaterMaskCols + c1] ?? 0;
+    const v01 = currentWaterMask[r1 * currentWaterMaskCols + c0] ?? 0;
+    const v11 = currentWaterMask[r1 * currentWaterMaskCols + c1] ?? 0;
+    const top = v00 * (1 - tx) + v10 * tx;
+    const bot = v01 * (1 - tx) + v11 * tx;
+    return top * (1 - tz) + bot * tz;
+  }
   if (!currentWaterGrid || currentWaterGrid.length !== GRID_COLS * GRID_ROWS) return 0;
   const fx = ((x + MAP_HALF_W) / (MAP_HALF_W * 2)) * GRID_COLS - 0.5;
   const fz = ((z + MAP_HALF_H) / (MAP_HALF_H * 2)) * GRID_ROWS - 0.5;
@@ -258,9 +286,39 @@ function sampleSeaWeight(x: number, z: number): number {
   return top * (1 - tz) + bot * tz;
 }
 
+function sampleMountainWeight(x: number, z: number): number {
+  if (!currentBiomeGrid || currentBiomeGrid.length !== GRID_COLS * GRID_ROWS) {
+    return currentBiome === 'mountain' ? 1 : 0;
+  }
+  const fx = ((x + MAP_HALF_W) / (MAP_HALF_W * 2)) * GRID_COLS - 0.5;
+  const fz = ((z + MAP_HALF_H) / (MAP_HALF_H * 2)) * GRID_ROWS - 0.5;
+  const c0 = THREE.MathUtils.clamp(Math.floor(fx), 0, GRID_COLS - 1);
+  const c1 = THREE.MathUtils.clamp(c0 + 1, 0, GRID_COLS - 1);
+  const r0 = THREE.MathUtils.clamp(Math.floor(fz), 0, GRID_ROWS - 1);
+  const r1 = THREE.MathUtils.clamp(r0 + 1, 0, GRID_ROWS - 1);
+  const tx = THREE.MathUtils.clamp(fx - c0, 0, 1);
+  const tz = THREE.MathUtils.clamp(fz - r0, 0, 1);
+  const m00 = currentBiomeGrid[r0 * GRID_COLS + c0] === 'mountain' ? 1 : 0;
+  const m10 = currentBiomeGrid[r0 * GRID_COLS + c1] === 'mountain' ? 1 : 0;
+  const m01 = currentBiomeGrid[r1 * GRID_COLS + c0] === 'mountain' ? 1 : 0;
+  const m11 = currentBiomeGrid[r1 * GRID_COLS + c1] === 'mountain' ? 1 : 0;
+  const top = m00 * (1 - tx) + m10 * tx;
+  const bot = m01 * (1 - tx) + m11 * tx;
+  return top * (1 - tz) + bot * tz;
+}
+
+function sampleBiomeAtRts(x: number, z: number): TacticalBiomeKind {
+  if (!currentBiomeGrid || currentBiomeGrid.length !== GRID_COLS * GRID_ROWS) {
+    return currentBiome;
+  }
+  const c = THREE.MathUtils.clamp(Math.floor(((x + MAP_HALF_W) / (MAP_HALF_W * 2)) * GRID_COLS), 0, GRID_COLS - 1);
+  const r = THREE.MathUtils.clamp(Math.floor(((z + MAP_HALF_H) / (MAP_HALF_H * 2)) * GRID_ROWS), 0, GRID_ROWS - 1);
+  return currentBiomeGrid[r * GRID_COLS + c] ?? currentBiome;
+}
+
 export function isInSeaWater(x: number, z: number): boolean {
-  if (!currentWaterGrid) return false;
-  return sampleSeaWeight(x, z) > 0.52;
+  if (!currentWaterMask && !currentWaterGrid) return false;
+  return sampleSeaWeight(x, z) > 0.5;
 }
 
 export function isOnBridge(x: number, z: number): boolean {
@@ -346,24 +404,32 @@ export function isInUrbanArea(x: number, z: number): boolean {
 }
 
 export function groundHeightAt(x: number, z: number): number {
-  const reliefScale =
-    currentBiome === 'mountain' ? 1.55 : currentBiome === 'plains' ? 0.55 : currentBiome === 'desert' ? 0.72 : 1.0;
+  const localMtn = sampleMountainWeight(x, z);
+  const baseRelief =
+    currentBiome === 'mountain' ? 1.45 : currentBiome === 'plains' ? 0.45 : currentBiome === 'desert' ? 0.65 : 0.88;
+  const reliefScale = baseRelief + localMtn * 1.15;
 
   let h =
-    (Math.sin(x * 0.0068) * Math.cos(z * 0.008) * 6.5 +
-      Math.sin((x - z) * 0.0045) * 4.2 +
-      Math.cos(x * 0.015 + z * 0.012) * 1.4) *
+    (Math.sin(x * 0.0068) * Math.cos(z * 0.008) * 5.8 +
+      Math.sin((x - z) * 0.0045) * 3.8 +
+      Math.cos(x * 0.015 + z * 0.012) * 1.3) *
     reliefScale;
 
-  const hillBoost = currentBiome === 'mountain' ? 1.45 : currentBiome === 'plains' ? 0.48 : 1.0;
-  const nwHill = Math.hypot(x + 565, z + 385);
-  if (nwHill < 190) h += Math.cos((nwHill / 190) * (Math.PI * 0.5)) * 18.0 * hillBoost;
-  const seHill = Math.hypot(x - 565, z - 365);
-  if (seHill < 195) h += Math.cos((seHill / 195) * (Math.PI * 0.5)) * 17.0 * hillBoost;
-  const swHill = Math.hypot(x + 555, z - 380);
-  if (swHill < 170) h += Math.cos((swHill / 170) * (Math.PI * 0.5)) * 13.5 * hillBoost;
-  const neHill = Math.hypot(x - 560, z + 375);
-  if (neHill < 180) h += Math.cos((neHill / 180) * (Math.PI * 0.5)) * 15.0 * hillBoost;
+  if (localMtn > 0.05) {
+    // True geographic GS mountain ridges at their projected locations
+    const ridgeWave = Math.abs(Math.sin(x * 0.011 + z * 0.009) * 0.65 + Math.cos(x * 0.007 - z * 0.013) * 0.35);
+    h += localMtn * (7.5 + ridgeWave * 19.5);
+  } else if (!currentBiomeGrid) {
+    const hillBoost = currentBiome === 'mountain' ? 1.45 : currentBiome === 'plains' ? 0.48 : 1.0;
+    const nwHill = Math.hypot(x + 565, z + 385);
+    if (nwHill < 190) h += Math.cos((nwHill / 190) * (Math.PI * 0.5)) * 18.0 * hillBoost;
+    const seHill = Math.hypot(x - 565, z - 365);
+    if (seHill < 195) h += Math.cos((seHill / 195) * (Math.PI * 0.5)) * 17.0 * hillBoost;
+    const swHill = Math.hypot(x + 555, z - 380);
+    if (swHill < 170) h += Math.cos((swHill / 170) * (Math.PI * 0.5)) * 13.5 * hillBoost;
+    const neHill = Math.hypot(x - 560, z + 375);
+    if (neHill < 180) h += Math.cos((neHill / 180) * (Math.PI * 0.5)) * 15.0 * hillBoost;
+  }
 
   // Flatten pads for active cities, airfields, nuclear complexes, dockyards, and bases
   for (let i = 0; i < currentFlattenPads.length; i++) {
@@ -375,21 +441,24 @@ export function groundHeightAt(x: number, z: number): number {
     }
   }
 
-  // Real ocean / coastal drop from GS world sea grid
-  if (currentWaterGrid) {
-    const sea = sampleSeaWeight(x, z);
-    if (sea > 0.08) {
-      const seaCurve = THREE.MathUtils.smoothstep(sea, 0.08, 0.72);
-      h = THREE.MathUtils.lerp(h, -4.4, seaCurve);
-    }
+  // Prevent inland terrain valleys from ever dipping under the sea plane (y = -1.3)
+  const sea = currentWaterMask || currentWaterGrid ? sampleSeaWeight(x, z) : 0;
+  if (sea <= 0.34) {
+    h = Math.max(0.45, h);
   }
 
-  if (currentHasRiver) {
+  // Real ocean / coastal drop from GS world sea mask
+  if (sea > 0.16) {
+    const seaCurve = THREE.MathUtils.smoothstep(sea, 0.16, 0.72);
+    h = THREE.MathUtils.lerp(Math.max(0.45, h), -4.6, seaCurve);
+  }
+
+  if (currentHasRiver && sea <= 0.25) {
     const rx = riverCenterX(z);
     const rDist = Math.abs(x - rx);
     if (rDist < 42) {
       const bankT = THREE.MathUtils.smoothstep(rDist, 14, 42);
-      const channelDepth = rDist < 12 ? -3.4 : THREE.MathUtils.lerp(-3.4, 0.25, (rDist - 12) / 30);
+      const channelDepth = rDist < 12 ? -3.4 : THREE.MathUtils.lerp(-3.4, 0.45, (rDist - 12) / 30);
       h = THREE.MathUtils.lerp(channelDepth, h, bankT);
     }
     for (const bz of BRIDGE_ZS) {
@@ -507,19 +576,19 @@ function buildBuildingsForLinkedLandmarks(landmarks: LinkedLandmarkSite[]): {
     const cz = THREE.MathUtils.clamp(lm.rtsZ, -MAP_HALF_H + 80, MAP_HALF_H - 80);
 
     if (lm.kind === 'CITY') {
-      const scale = lm.isCapital ? 1.15 : 0.9;
-      urbanZones.push({ x: cx, z: cz, halfW: 84 * scale, halfD: 74 * scale });
-      flattenPads.push({ x: cx, z: cz, rad: 105 * scale });
+      const scale = lm.isCapital ? 1.05 : 0.85;
+      urbanZones.push({ x: cx, z: cz, halfW: 36 * scale, halfD: 30 * scale });
+      flattenPads.push({ x: cx, z: cz, rad: 48 * scale });
       const offsets: Array<[number, number, BuildingFootprint['kind'], number]> = [
-        [-42, -36, 'APARTMENT', 14.5],
-        [-14, -36, 'APARTMENT', 18.0],
-        [18, -36, 'APARTMENT', 13.0],
-        [-42, 0, 'APARTMENT', 16.0],
-        [-6, -2, 'CHURCH', 25.0],
-        [24, 2, 'APARTMENT', 14.5],
-        [-42, 36, 'APARTMENT', 13.5],
-        [-10, 36, 'APARTMENT', 17.0],
-        [24, 36, 'APARTMENT', 12.8],
+        [-20, -16, 'APARTMENT', 8.5],
+        [-3, -17, 'APARTMENT', 11.2],
+        [16, -16, 'APARTMENT', 7.8],
+        [-20, 0, 'APARTMENT', 9.2],
+        [0, 0, 'CHURCH', 14.5],
+        [18, 1, 'APARTMENT', 8.8],
+        [-18, 16, 'APARTMENT', 8.0],
+        [-2, 16, 'APARTMENT', 10.2],
+        [16, 16, 'APARTMENT', 7.5],
       ];
       for (const [ox, oz, kind, h] of offsets) {
         const bx = cx + ox * scale;
@@ -528,21 +597,21 @@ function buildBuildingsForLinkedLandmarks(landmarks: LinkedLandmarkSite[]): {
         buildings.push({
           x: bx,
           z: bz,
-          halfW: kind === 'CHURCH' ? 7.2 : 9.4,
-          halfD: kind === 'CHURCH' ? 10.5 : 6.8,
-          height: h * (lm.isCapital ? 1.18 : 1.0),
+          halfW: kind === 'CHURCH' ? 3.8 : 4.8,
+          halfD: kind === 'CHURCH' ? 5.0 : 3.5,
+          height: h * (lm.isCapital ? 1.15 : 0.96),
           kind,
         });
       }
     } else if (lm.kind === 'VILLAGE') {
-      urbanZones.push({ x: cx, z: cz, halfW: 48, halfD: 44 });
-      flattenPads.push({ x: cx, z: cz, rad: 65 });
+      urbanZones.push({ x: cx, z: cz, halfW: 23, halfD: 19 });
+      flattenPads.push({ x: cx, z: cz, rad: 31 });
       const offsets: Array<[number, number, BuildingFootprint['kind'], number]> = [
-        [-22, -16, 'COTTAGE', 7.6],
-        [16, -16, 'BARN', 8.8],
-        [-20, 18, 'COTTAGE', 7.8],
-        [18, 18, 'COTTAGE', 7.4],
-        [0, 2, 'SILO', 11.4],
+        [-11, -8, 'COTTAGE', 4.8],
+        [9, -8, 'BARN', 5.6],
+        [-10, 9, 'COTTAGE', 5.0],
+        [9, 9, 'COTTAGE', 4.6],
+        [0, 1, 'SILO', 7.2],
       ];
       for (const [ox, oz, kind, h] of offsets) {
         const bx = cx + ox;
@@ -551,8 +620,8 @@ function buildBuildingsForLinkedLandmarks(landmarks: LinkedLandmarkSite[]): {
         buildings.push({
           x: bx,
           z: bz,
-          halfW: kind === 'BARN' ? 9.0 : kind === 'SILO' ? 4.4 : 6.8,
-          halfD: kind === 'BARN' ? 6.2 : kind === 'SILO' ? 4.4 : 5.2,
+          halfW: kind === 'BARN' ? 4.4 : kind === 'SILO' ? 2.4 : 3.4,
+          halfD: kind === 'BARN' ? 3.2 : kind === 'SILO' ? 2.4 : 2.7,
           height: h,
           kind,
         });
@@ -713,36 +782,107 @@ function createGroundTexture(
   }
 
   const stippleCount =
-    budgets?.rtsModelLod === 'ultra_low' ? 750 : budgets?.rtsModelLod === 'low' ? 2400 : 8000;
+    budgets?.rtsModelLod === 'ultra_low' ? 650 : budgets?.rtsModelLod === 'low' ? 2000 : 6000;
   for (let i = 0; i < stippleCount; i++) {
     ctx.fillStyle = i % 2 === 0 ? 'rgba(26,36,16,0.1)' : 'rgba(168,178,112,0.08)';
     ctx.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 4, 2 + Math.random() * 4);
   }
 
-  // Real Coastal Beaches & Sea Bed from GS waterGrid
-  if (currentWaterGrid) {
+  // Per-cell GS Biomes & Smooth Bilinear Coastlines / Beaches / Seabed
+  if (currentWaterMask || currentWaterGrid || currentBiomeGrid) {
+    const step = budgets?.rtsModelLod === 'ultra_low' ? 6 : 3;
+    for (let py = 0; py < h; py += step) {
+      const wz = (py / h) * (WORLD_HALF_H * 2) - WORLD_HALF_H;
+      for (let px = 0; px < w; px += step) {
+        const wx = (px / w) * (WORLD_HALF_W * 2) - WORLD_HALF_W;
+        const sea = currentWaterMask || currentWaterGrid ? sampleSeaWeight(wx, wz) : 0;
+        if (sea > 0.68) {
+          ctx.fillStyle = '#13364b';
+          ctx.fillRect(px, py, step, step);
+        } else if (sea > 0.5) {
+          ctx.fillStyle = '#20596f';
+          ctx.fillRect(px, py, step, step);
+        } else if (sea > 0.36) {
+          ctx.fillStyle = profile.biome === 'tundra' ? '#818c94' : '#c6b385';
+          ctx.fillRect(px, py, step, step);
+        } else if (currentBiomeGrid) {
+          const b = sampleBiomeAtRts(wx, wz);
+          if (b !== profile.biome) {
+            ctx.fillStyle =
+              b === 'desert'
+                ? 'rgba(183, 151, 98, 0.72)'
+                : b === 'tundra'
+                  ? 'rgba(154, 170, 182, 0.74)'
+                  : b === 'mountain'
+                    ? 'rgba(92, 96, 88, 0.76)'
+                    : b === 'forest'
+                      ? 'rgba(46, 68, 34, 0.65)'
+                      : 'rgba(85, 110, 57, 0.58)';
+            ctx.fillRect(px, py, step, step);
+          }
+        }
+      }
+    }
+  }
+
+  // Real International Borders from GS Vector Polygons (or cell boundary fallback)
+  if (currentLinkedBorders && currentLinkedBorders.length > 0) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // Outer dark casing
+    ctx.strokeStyle = 'rgba(12, 16, 22, 0.78)';
+    ctx.lineWidth = Math.max(2.4, 3.2 * sx);
+    ctx.beginPath();
+    for (const seg of currentLinkedBorders) {
+      ctx.moveTo(toX(seg.x1), toY(seg.z1));
+      ctx.lineTo(toX(seg.x2), toY(seg.z2));
+    }
+    ctx.stroke();
+
+    // Neutral peaceful frontier dashed yellow/slate; active war frontier crimson
+    ctx.setLineDash([7, 5]);
+    for (const seg of currentLinkedBorders) {
+      ctx.strokeStyle = seg.isHostile ? '#ef4444' : '#cbd5e1';
+      ctx.lineWidth = seg.isHostile ? Math.max(1.8, 2.2 * sx) : Math.max(1.3, 1.6 * sx);
+      ctx.beginPath();
+      ctx.moveTo(toX(seg.x1), toY(seg.z1));
+      ctx.lineTo(toX(seg.x2), toY(seg.z2));
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (currentCountryIdGrid && currentCountryIdGrid.length === GRID_COLS * GRID_ROWS) {
     const cellW = (MAP_HALF_W * 2) / GRID_COLS;
     const cellH = (MAP_HALF_H * 2) / GRID_ROWS;
-    // Sandy beach halo around coastal cells
-    ctx.fillStyle = profile.biome === 'tundra' ? '#8c9499' : '#c6b184';
+    ctx.save();
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
-        if (currentWaterGrid[r * GRID_COLS + c] !== 1) continue;
+        const cid = currentCountryIdGrid[r * GRID_COLS + c];
+        if (cid < 0) continue;
         const wx = -MAP_HALF_W + c * cellW;
         const wz = -MAP_HALF_H + r * cellH;
-        ctx.fillRect(toX(wx - 16), toY(wz - 16), (cellW + 32) * sx, (cellH + 32) * sy);
+        if (c + 1 < GRID_COLS) {
+          const rightCid = currentCountryIdGrid[r * GRID_COLS + c + 1];
+          if (rightCid >= 0 && rightCid !== cid) {
+            ctx.moveTo(toX(wx + cellW), toY(wz));
+            ctx.lineTo(toX(wx + cellW), toY(wz + cellH));
+          }
+        }
+        if (r + 1 < GRID_ROWS) {
+          const downCid = currentCountryIdGrid[(r + 1) * GRID_COLS + c];
+          if (downCid >= 0 && downCid !== cid) {
+            ctx.moveTo(toX(wx), toY(wz + cellH));
+            ctx.lineTo(toX(wx + cellW), toY(wz + cellH));
+          }
+        }
       }
     }
-    // Deep seabed tint
-    ctx.fillStyle = '#1d4459';
-    for (let r = 0; r < GRID_ROWS; r++) {
-      for (let c = 0; c < GRID_COLS; c++) {
-        if (currentWaterGrid[r * GRID_COLS + c] !== 1) continue;
-        const wx = -MAP_HALF_W + c * cellW;
-        const wz = -MAP_HALF_H + r * cellH;
-        ctx.fillRect(toX(wx - 2), toY(wz - 2), (cellW + 4) * sx, (cellH + 4) * sy);
-      }
-    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Forest moss / undergrowth floors
@@ -765,12 +905,16 @@ function createGroundTexture(
       const cx = THREE.MathUtils.clamp(lm.rtsX, -MAP_HALF_W + 90, MAP_HALF_W - 90);
       const cz = THREE.MathUtils.clamp(lm.rtsZ, -MAP_HALF_H + 80, MAP_HALF_H - 80);
       if (lm.kind === 'CITY') {
-        const sc = lm.isCapital ? 1.15 : 0.9;
-        ctx.fillStyle = '#686a66';
-        ctx.fillRect(toX(cx - 82 * sc), toY(cz - 72 * sc), 164 * sc * sx, 144 * sc * sy);
+        const sc = lm.isCapital ? 1.05 : 0.85;
+        ctx.fillStyle = '#5c605c';
+        ctx.fillRect(toX(cx - 35 * sc), toY(cz - 29 * sc), 70 * sc * sx, 58 * sc * sy);
+        // Town avenue crosshairs
+        ctx.fillStyle = '#2e3236';
+        ctx.fillRect(toX(cx - 35 * sc), toY(cz - 2.5 * sc), 70 * sc * sx, 5 * sc * sy);
+        ctx.fillRect(toX(cx - 2.5 * sc), toY(cz - 29 * sc), 5 * sc * sx, 58 * sc * sy);
       } else if (lm.kind === 'VILLAGE') {
-        ctx.fillStyle = '#706a5f';
-        ctx.fillRect(toX(cx - 46), toY(cz - 42), 92 * sx, 84 * sy);
+        ctx.fillStyle = '#6d675c';
+        ctx.fillRect(toX(cx - 22), toY(cz - 18), 44 * sx, 36 * sy);
       } else if (lm.kind === 'NUCLEAR') {
         ctx.fillStyle = '#505456';
         ctx.fillRect(toX(cx - 64), toY(cz - 48), 128 * sx, 96 * sy);
@@ -802,14 +946,14 @@ function createGroundTexture(
     }
   } else {
     if (profile.landmarks.hasCity) {
-      ctx.fillStyle = '#686a66';
-      ctx.fillRect(toX(-178), toY(-136), 224 * sx, 272 * sy);
+      ctx.fillStyle = '#5c605c';
+      ctx.fillRect(toX(-104), toY(-33), 76 * sx, 66 * sy);
     }
     if (profile.landmarks.hasVillage) {
-      ctx.fillStyle = '#706a5f';
-      ctx.fillRect(toX(-486), toY(172), 102 * sx, 100 * sy);
-      ctx.fillRect(toX(386), toY(-248), 106 * sx, 98 * sy);
-      ctx.fillRect(toX(358), toY(202), 106 * sx, 96 * sy);
+      ctx.fillStyle = '#6d675c';
+      ctx.fillRect(toX(-458), toY(202), 46 * sx, 40 * sy);
+      ctx.fillRect(toX(410), toY(-219), 46 * sx, 40 * sy);
+      ctx.fillRect(toX(382), toY(230), 46 * sx, 40 * sy);
     }
     if (profile.landmarks.hasNuclearSite) {
       ctx.fillStyle = '#505456';
@@ -1303,7 +1447,7 @@ function buildDockyardHarbor(x: number, z: number, castShadow: boolean): THREE.G
   return g;
 }
 
-function buildWarshipGroup(navy: LinkedNavyUnit, castShadow: boolean): THREE.Group {
+export function buildWarshipGroup(navy: LinkedNavyUnit, castShadow: boolean): THREE.Group {
   const g = new THREE.Group();
   g.position.set(navy.rtsX, -1.1, navy.rtsZ);
   g.rotation.y = navy.yaw;
@@ -1597,20 +1741,61 @@ export function buildBattlefieldEnvironment(
   currentBiome = profile.biome;
   currentLandmarks = profile.landmarks;
   currentWaterGrid = profile.waterGrid && profile.waterGrid.length === GRID_COLS * GRID_ROWS ? profile.waterGrid : null;
-  currentSeaRatio = currentWaterGrid
-    ? currentWaterGrid.reduce((acc, v) => acc + (v === 1 ? 1 : 0), 0) / currentWaterGrid.length
+  currentWaterMaskCols = profile.waterMaskCols ?? 0;
+  currentWaterMaskRows = profile.waterMaskRows ?? 0;
+  currentWaterMask =
+    profile.waterMask &&
+    currentWaterMaskCols > 0 &&
+    currentWaterMaskRows > 0 &&
+    profile.waterMask.length === currentWaterMaskCols * currentWaterMaskRows
+      ? profile.waterMask
+      : null;
+  currentBiomeGrid = profile.biomeGrid && profile.biomeGrid.length === GRID_COLS * GRID_ROWS ? profile.biomeGrid : null;
+  currentCountryIdGrid =
+    profile.sampledCountryIdGrid && profile.sampledCountryIdGrid.length === GRID_COLS * GRID_ROWS
+      ? profile.sampledCountryIdGrid
+      : null;
+  currentLinkedBorders = profile.linkedBorders ?? null;
+  const activeMask = currentWaterMask ?? currentWaterGrid;
+  currentSeaRatio = activeMask
+    ? activeMask.reduce((acc, v) => acc + (v === 1 ? 1 : 0), 0) / activeMask.length
     : 0;
   // In GS-linked coastal theaters, let the real sea coastline define water instead of drawing an arbitrary N-S river
   currentHasRiver = !profile.linkedLandmarks || (!profile.landmarks.hasCoastline && currentSeaRatio < 0.06);
 
-  currentForestZones =
-    profile.biome === 'forest'
-      ? [...BASE_FOREST_ZONES, ...DENSE_FOREST_EXTRA_ZONES]
-      : profile.biome === 'desert'
-        ? BASE_FOREST_ZONES.filter((_, idx) => idx % 3 === 0)
-        : profile.biome === 'plains'
-          ? BASE_FOREST_ZONES.filter((_, idx) => idx % 2 === 0)
-          : BASE_FOREST_ZONES;
+  if (currentBiomeGrid) {
+    const derivedForests: ForestZone[] = [];
+    const cellW = (MAP_HALF_W * 2) / GRID_COLS;
+    const cellH = (MAP_HALF_H * 2) / GRID_ROWS;
+    // Stride across GS biomeGrid to form real clustered woods strictly on forest cells
+    for (let r = 1; r < GRID_ROWS - 1; r += 3) {
+      for (let c = 1; c < GRID_COLS - 1; c += 3) {
+        const idx = r * GRID_COLS + c;
+        if (currentBiomeGrid[idx] !== 'forest') continue;
+        if (currentWaterGrid && currentWaterGrid[idx] === 1) continue;
+        const fx = -MAP_HALF_W + (c + 0.5) * cellW + Math.sin(r * 7.1 + c * 3.3) * 14;
+        const fz = -MAP_HALF_H + (r + 0.5) * cellH + Math.cos(r * 4.7 + c * 5.9) * 14;
+        if (isInSeaWater(fx, fz)) continue;
+        derivedForests.push({ x: fx, z: fz, radius: 46, density: 58 });
+      }
+    }
+    if (derivedForests.length > 0) {
+      currentForestZones = derivedForests.slice(0, 28);
+    } else if (profile.biome === 'desert') {
+      currentForestZones = BASE_FOREST_ZONES.filter((fz, idx) => idx % 5 === 0 && !isInSeaWater(fz.x, fz.z));
+    } else {
+      currentForestZones = BASE_FOREST_ZONES.filter((fz, idx) => idx % 3 === 0 && !isInSeaWater(fz.x, fz.z));
+    }
+  } else {
+    currentForestZones =
+      profile.biome === 'forest'
+        ? [...BASE_FOREST_ZONES, ...DENSE_FOREST_EXTRA_ZONES]
+        : profile.biome === 'desert'
+          ? BASE_FOREST_ZONES.filter((_, idx) => idx % 3 === 0)
+          : profile.biome === 'plains'
+            ? BASE_FOREST_ZONES.filter((_, idx) => idx % 2 === 0)
+            : BASE_FOREST_ZONES;
+  }
 
   if (profile.linkedLandmarks) {
     const built = buildBuildingsForLinkedLandmarks(profile.linkedLandmarks);
@@ -1619,20 +1804,49 @@ export function buildBattlefieldEnvironment(
     currentAirfieldZones = built.airfieldZones;
     currentFlattenPads = built.flattenPads;
 
-    // Connect linked landmarks with dynamic highway road segments
+    // Connect nearby land landmarks with Minimum Spanning Tree highway segments (avoiding sea water crossings)
     const roadSegs: RoadSegment[] = [];
     const anchors = profile.linkedLandmarks
       .filter((lm) => !isInSeaWater(lm.rtsX, lm.rtsZ))
-      .slice(0, 8);
+      .slice(0, 12);
     if (anchors.length >= 2) {
-      for (let i = 0; i < anchors.length - 1; i++) {
-        roadSegs.push({
-          x1: anchors[i].rtsX,
-          z1: anchors[i].rtsZ,
-          x2: anchors[i + 1].rtsX,
-          z2: anchors[i + 1].rtsZ,
-          halfW: 5.5,
-        });
+      const visited = new Uint8Array(anchors.length);
+      visited[0] = 1;
+      for (let edgeCount = 0; edgeCount < anchors.length - 1; edgeCount++) {
+        let bestI = -1;
+        let bestJ = -1;
+        let bestCost = Infinity;
+        for (let i = 0; i < anchors.length; i++) {
+          if (!visited[i]) continue;
+          for (let j = 0; j < anchors.length; j++) {
+            if (visited[j]) continue;
+            const d = Math.hypot(anchors[j].rtsX - anchors[i].rtsX, anchors[j].rtsZ - anchors[i].rtsZ);
+            const midX = (anchors[i].rtsX + anchors[j].rtsX) * 0.5;
+            const midZ = (anchors[i].rtsZ + anchors[j].rtsZ) * 0.5;
+            const crossesSea =
+              isInSeaWater(midX, midZ) ||
+              isInSeaWater((anchors[i].rtsX + midX) * 0.5, (anchors[i].rtsZ + midZ) * 0.5) ||
+              isInSeaWater((anchors[j].rtsX + midX) * 0.5, (anchors[j].rtsZ + midZ) * 0.5);
+            const cost = crossesSea ? d * 4.5 + 1200 : d;
+            if (cost < bestCost) {
+              bestCost = cost;
+              bestI = i;
+              bestJ = j;
+            }
+          }
+        }
+        if (bestI >= 0 && bestJ >= 0) {
+          visited[bestJ] = 1;
+          if (bestCost < 1200) {
+            roadSegs.push({
+              x1: anchors[bestI].rtsX,
+              z1: anchors[bestI].rtsZ,
+              x2: anchors[bestJ].rtsX,
+              z2: anchors[bestJ].rtsZ,
+              halfW: 5.5,
+            });
+          }
+        }
       }
     } else if (currentSeaRatio < 0.85) {
       roadSegs.push({ x1: -620, z1: 0, x2: 620, z2: 0, halfW: 6.2 });
@@ -1712,7 +1926,7 @@ export function buildBattlefieldEnvironment(
         transparent: true,
         opacity: 0.92,
       });
-  if (currentWaterGrid && currentSeaRatio > 0.005) {
+  if ((currentWaterMask || currentWaterGrid) && currentSeaRatio > 0.002) {
     const seaGeo = new THREE.PlaneGeometry(WORLD_HALF_W * 2, WORLD_HALF_H * 2, 1, 1);
     seaGeo.rotateX(-Math.PI / 2);
     const seaMesh = new THREE.Mesh(seaGeo, waterMat);
@@ -1838,9 +2052,9 @@ export function buildBattlefieldEnvironment(
     }
   }
 
-  // 4. Projected GS Naval Fleets & Submarines in Sea Lanes
+  // 4. Projected GS Naval Fleets & Submarines in Sea Lanes (skipped here when WarnoEngine manages live SimShips)
   const navyHandles: Array<{ group: THREE.Group; baseY: number; phase: number; x: number; z: number; isPlayer: boolean }> = [];
-  if (profile.linkedNavies) {
+  if (profile.linkedNavies && !profile.manageNaviesExternally) {
     profile.linkedNavies.forEach((nv, idx) => {
       const shipGroup = buildWarshipGroup(nv, !isSoftwareGl);
       scene.add(shipGroup);

@@ -354,9 +354,13 @@ export class WorldScene {
   private readonly scratchNdc = new THREE.Vector2();
   private readonly scratchHit = new THREE.Vector3();
   private lastOverlayEmitMs = 0;
+  private lastOverlayEmitHeight = 56;
+  private lastOverlayEmitTargetX = -4;
+  private lastOverlayEmitTargetZ = -14;
   private lastOverlayRedrawMs = 0;
   private lastOverlayStaticControlSig = '';
   private lastProjectedReactSig = '';
+  private readonly domOverlayStyleCache = new Map<string, { vis: string; tx: string }>();
   private animClockSec = 0;
 
   // Performance Optimization State & Telemetry
@@ -439,6 +443,7 @@ export class WorldScene {
   public onStateDirty: (() => void) | null = null;
   public onPerfMetrics: ((metrics: PerfMetricsSnapshot) => void) | null = null;
   public onDeepZoomEnterTactical: ((worldPos: Vec3) => void) | null = null;
+  public onPlayerCityClicked: ((cityId: string) => void) | null = null;
 
   constructor(
     container: HTMLElement,
@@ -965,6 +970,16 @@ export class WorldScene {
         this.scene.remove(entry.group);
       }
       this.unitMeshes.clear();
+    }
+    if (shaderChanged || qualityChanged) {
+      for (const entry of this.buildingMeshes.values()) {
+        this.scene.remove(entry.group);
+      }
+      this.buildingMeshes.clear();
+      for (const entry of this.cityMeshes.values()) {
+        this.scene.remove(entry.group);
+      }
+      this.cityMeshes.clear();
     }
 
     if (glowChanged || mapVisualChanged || qualityChanged) {
@@ -1948,6 +1963,25 @@ export class WorldScene {
         return;
       }
 
+      // Check player-owned City click to open Detailed 3D City & Sims Mode
+      if (this.engine.hasPickedCountry && !e.shiftKey && this.onPlayerCityClicked) {
+        let bestCityId: string | null = null;
+        let bestCityDist = 0.85;
+        for (const ct of this.engine.cities) {
+          if (ct.countryId !== this.engine.playerCountryId) continue;
+          const d = Math.hypot(ct.position.x - wp.x, ct.position.z - wp.z);
+          if (d < bestCityDist) {
+            bestCityDist = d;
+            bestCityId = ct.id;
+          }
+        }
+        if (bestCityId) {
+          this.onPlayerCityClicked(bestCityId);
+          this.onStateDirty?.();
+          return;
+        }
+      }
+
       // Otherwise pick country under cursor
       this.engine.selectedSubId = null;
       this.engine.selectedFleetId = null;
@@ -2027,17 +2061,16 @@ export class WorldScene {
       return;
     }
 
-    // Smooth tactical close-up camera pitch + subtle RTS perspective FOV easing
+    // Smooth tactical close-up camera pitch without warping FOV (constant 42deg prevents radial edge drift while zooming)
     const t = Math.max(0, Math.min(1, (22 - this.camHeight) / (22 - 1.8)));
     const s = t * t * (3 - 2 * t);
-    const nextFov = 42 + s * 4.5;
-    if (Math.abs(nextFov - this.camera.fov) > 0.02) {
-      this.camera.fov = nextFov;
+    if (Math.abs(42 - this.camera.fov) > 0.02) {
+      this.camera.fov = 42;
       this.camera.updateProjectionMatrix();
     }
-    const zRatio = 0.42 + s * 1.28;
+    const zRatio = 0.42 + s * 0.92;
     const zBack = this.camHeight * zRatio;
-    const lookAhead = s * 1.65;
+    const lookAhead = s * 1.15;
     this.camera.position.set(this.camTarget.x, this.camHeight, this.camTarget.z + zBack);
     this.camera.lookAt(this.camTarget.x, 0, this.camTarget.z - lookAhead);
   }
@@ -2852,11 +2885,25 @@ export class WorldScene {
   }
 
   private getSharedMat<T extends THREE.Material>(key: string, factory: () => T): T {
-    let m = this.sharedMatCache.get(key) as T | undefined;
+    const useLambert = this.budgets?.shaderQuality === 'fast_lambert';
+    const scopedKey = useLambert ? `lam:${key}` : key;
+    let m = this.sharedMatCache.get(scopedKey) as T | undefined;
     if (!m) {
       m = factory();
+      if (useLambert && m instanceof THREE.MeshStandardMaterial) {
+        const lam = new THREE.MeshLambertMaterial({
+          color: m.color,
+          emissive: m.emissive,
+          emissiveIntensity: m.emissiveIntensity,
+          transparent: m.transparent,
+          opacity: m.opacity,
+          side: m.side,
+        });
+        m.dispose();
+        m = lam as unknown as T;
+      }
       this.sharedRes.add(m);
-      this.sharedMatCache.set(key, m);
+      this.sharedMatCache.set(scopedKey, m);
     }
     return m;
   }
@@ -2903,14 +2950,14 @@ export class WorldScene {
   }
 
   private syncEntities(dt: number, nowMs: number): void {
-    // Compute approximate visible world XZ bounds for zero-allocation frustum culling (widened when close-tilted)
+    // Compute asymmetric visible world XZ bounds so tilted view never clips buildings/cities before leaving frustum
     const tiltPad = this.camHeight < 22 ? 1 + ((22 - this.camHeight) / 18.8) * 1.15 : 1;
-    const halfH = this.camHeight * 0.72 * tiltPad + 10;
-    const halfW = halfH * this.camera.aspect * 1.18 + 10;
+    const halfH = this.camHeight * 0.78 * tiltPad + 14;
+    const halfW = halfH * this.camera.aspect * 1.28 + 16;
     const minVisX = this.camTarget.x - halfW;
     const maxVisX = this.camTarget.x + halfW;
-    const minVisZ = this.camTarget.z - halfH;
-    const maxVisZ = this.camTarget.z + halfH;
+    const minVisZ = this.camTarget.z - halfH * 1.34 - 8;
+    const maxVisZ = this.camTarget.z + halfH * 1.12 + 8;
     const show3dUnits = this.camHeight <= this.perf.unitLodHeight;
     const entityScale = this.worldView === 'globe' ? 0.78 : 1.0;
 
@@ -3183,8 +3230,9 @@ export class WorldScene {
       }
     }
 
-    // 3. Buildings
-    const rtsDetailBlend = this.isTitleMode ? 0 : Math.max(0, Math.min(1, (22 - this.camHeight) / 8));
+    // 3. Buildings (keep visible across zoom; trim only minor non-player economic blocks on ultra-low far zoom)
+    const rtsDetailBlend = this.isTitleMode ? 0 : Math.max(0, Math.min(1, (20 - this.camHeight) / 7));
+    const lowDetailBudget = this.budgets.vramTier === 'minimal' || this.budgets.rtsModelLod === 'ultra_low';
     alive.clear();
     for (let i = 0; i < this.engine.buildings.length; i++) {
       const b = this.engine.buildings[i];
@@ -3208,14 +3256,20 @@ export class WorldScene {
         this.buildingMeshes.set(b.id, entry);
         this.scene.add(entry.group);
       }
-      const bInView = this.isWorldPointInView(b.position.x, b.position.z, minVisX, maxVisX, minVisZ, maxVisZ);
+      const isMinorEconomic =
+        b.kind === BuildKind.Bank ||
+        b.kind === BuildKind.CivFactory ||
+        b.kind === BuildKind.Infrastructure ||
+        b.kind === BuildKind.SyntheticRefinery;
+      const farSkipMinor = lowDetailBudget && this.camHeight > 66 && isMinorEconomic && b.ownerCountryId !== this.engine.playerCountryId;
+      const bInView = !farSkipMinor && this.isWorldPointInView(b.position.x, b.position.z, minVisX, maxVisX, minVisZ, maxVisZ);
       entry.group.visible = bInView;
       if (!bInView) continue;
 
       this.orientObjectOnSurface(entry.group, b.position.x, 0.05, b.position.z);
-      if (entry.radar) entry.radar.rotation.y += dt * 1.4;
+      if (entry.radar && (!lowDetailBudget || this.camHeight <= 48)) entry.radar.rotation.y += dt * 1.4;
       if (entry.rtsDetail) {
-        entry.rtsDetail.visible = rtsDetailBlend > 0.02;
+        entry.rtsDetail.visible = !lowDetailBudget && rtsDetailBlend > 0.02;
         if (entry.rtsDetail.visible) {
           entry.rtsDetail.scale.setScalar(0.35 + 0.65 * rtsDetailBlend);
         }
@@ -3415,11 +3469,11 @@ export class WorldScene {
     this.pruneStaleEntries(this.explosionMeshes, alive, (g) => g);
 
     // 8. World Capitals & Major Cities Skylines + RTS Close-up Neighborhoods & Villages
-    const showCities = this.camHeight <= 68 || this.isTitleMode;
+    const showCities = this.camHeight <= 96 || this.isTitleMode;
     alive.clear();
     for (let i = 0; i < this.engine.cities.length; i++) {
       const ct = this.engine.cities[i];
-      if (!ct.isCapital && this.camHeight > 42) continue;
+      if (!ct.isCapital && this.camHeight > (lowDetailBudget ? 36 : 56)) continue;
       alive.add(ct.id);
       let cEntry = this.cityMeshes.get(ct.id);
       if (!cEntry) {
@@ -3440,7 +3494,7 @@ export class WorldScene {
             this.engine.alliances.areAllied(this.engine.playerCountryId, ct.countryId) ||
             this.engine.isWorldPointScoutedByPlayer(ct.position) ||
             this.isTitleMode;
-          cEntry.rtsDetail.visible = rtsDetailBlend > 0.02 && cityScouted;
+          cEntry.rtsDetail.visible = !lowDetailBudget && rtsDetailBlend > 0.02 && cityScouted;
           if (cEntry.rtsDetail.visible) {
             cEntry.rtsDetail.scale.setScalar(0.35 + 0.65 * rtsDetailBlend);
           }
@@ -5410,18 +5464,24 @@ export class WorldScene {
     const unitBoxGeo = this.getSharedGeo('cityBox', () => new THREE.BoxGeometry(1, 1, 1));
     const cottageRoofGeo = this.getSharedGeo('villageRoofCone', () => new THREE.ConeGeometry(0.082, 0.065, 4));
 
+    const lowDetailBudget = this.budgets.vramTier === 'minimal' || this.budgets.rtsModelLod === 'ultra_low';
     const s = isCapital ? 1.15 : Math.min(1.1, 0.75 + popM * 0.025);
     const plaza = new THREE.Mesh(plazaGeo, concrete);
     plaza.scale.set(s, 1, s);
     plaza.position.y = 0.02;
     g.add(plaza);
 
-    const blocks = [
-      { x: 0, z: 0, w: 0.12, h: isCapital ? 0.34 : 0.24, mat: glassMat },
-      { x: -0.13, z: 0.08, w: 0.09, h: 0.16, mat: concrete },
-      { x: 0.12, z: -0.07, w: 0.10, h: 0.19, mat: glassMat },
-      { x: 0.09, z: 0.11, w: 0.08, h: 0.12, mat: concrete },
-    ];
+    const blocks = lowDetailBudget
+      ? [
+          { x: 0, z: 0, w: 0.14, h: isCapital ? 0.34 : 0.24, mat: glassMat },
+          { x: 0.11, z: -0.06, w: 0.10, h: 0.18, mat: concrete },
+        ]
+      : [
+          { x: 0, z: 0, w: 0.12, h: isCapital ? 0.34 : 0.24, mat: glassMat },
+          { x: -0.13, z: 0.08, w: 0.09, h: 0.16, mat: concrete },
+          { x: 0.12, z: -0.07, w: 0.10, h: 0.19, mat: glassMat },
+          { x: 0.09, z: 0.11, w: 0.08, h: 0.12, mat: concrete },
+        ];
     for (const b of blocks) {
       const m = new THREE.Mesh(unitBoxGeo, b.mat);
       m.scale.set(b.w * s, b.h * s, b.w * s);
@@ -5429,55 +5489,57 @@ export class WorldScene {
       g.add(m);
     }
 
-    // RTS Close-up Metropolitan Streets + Surrounding Village Cottages
+    // RTS Close-up Metropolitan Streets + Surrounding Village Cottages (omitted on minimal/ultra-low budgets)
     const rtsDetail = new THREE.Group();
     rtsDetail.visible = false;
-    const roadX = new THREE.Mesh(this.getSharedGeo('cityRoadX', () => new THREE.BoxGeometry(1.18, 0.015, 0.07)), asphaltMat);
-    roadX.position.y = 0.01;
-    const roadZ = new THREE.Mesh(this.getSharedGeo('cityRoadZ', () => new THREE.BoxGeometry(0.07, 0.015, 1.18)), asphaltMat);
-    roadZ.position.y = 0.01;
-    rtsDetail.add(roadX, roadZ);
+    if (!lowDetailBudget) {
+      const roadX = new THREE.Mesh(this.getSharedGeo('cityRoadX', () => new THREE.BoxGeometry(1.18, 0.015, 0.07)), asphaltMat);
+      roadX.position.y = 0.01;
+      const roadZ = new THREE.Mesh(this.getSharedGeo('cityRoadZ', () => new THREE.BoxGeometry(0.07, 0.015, 1.18)), asphaltMat);
+      roadZ.position.y = 0.01;
+      rtsDetail.add(roadX, roadZ);
 
-    const outerTowers = [
-      { x: -0.22, z: -0.18, w: 0.09, h: 0.18 },
-      { x: 0.23, z: 0.18, w: 0.085, h: 0.20 },
-      { x: -0.21, z: 0.22, w: 0.075, h: 0.13 },
-    ];
-    for (const ot of outerTowers) {
-      const tm = new THREE.Mesh(unitBoxGeo, glassMat);
-      tm.scale.set(ot.w * s, ot.h * s, ot.w * s);
-      tm.position.set(ot.x * s, 0.02 + (ot.h * s) / 2, ot.z * s);
-      rtsDetail.add(tm);
-    }
+      const outerTowers = [
+        { x: -0.22, z: -0.18, w: 0.09, h: 0.18 },
+        { x: 0.23, z: 0.18, w: 0.085, h: 0.20 },
+        { x: -0.21, z: 0.22, w: 0.075, h: 0.13 },
+      ];
+      for (const ot of outerTowers) {
+        const tm = new THREE.Mesh(unitBoxGeo, glassMat);
+        tm.scale.set(ot.w * s, ot.h * s, ot.w * s);
+        tm.position.set(ot.x * s, 0.02 + (ot.h * s) / 2, ot.z * s);
+        rtsDetail.add(tm);
+      }
 
-    // Satellite village ring of pitched-roof cottages around the urban core
-    const villageOffsets: Array<[number, number, number]> = [
-      [-0.44, -0.32, 0.3],
-      [-0.50, 0.14, 1.1],
-      [-0.36, 0.44, 0.7],
-      [0.44, -0.34, -0.4],
-      [0.48, 0.10, 0.8],
-      [0.34, 0.45, -1.2],
-      [0.08, -0.48, 0.15],
-      [-0.12, 0.48, -0.6],
-    ];
-    for (const [vx, vz, yaw] of villageOffsets) {
-      const house = new THREE.Group();
-      house.position.set(vx * s, 0.01, vz * s);
-      house.rotation.y = yaw;
-      const body = new THREE.Mesh(unitBoxGeo, villageWallMat);
-      body.scale.set(0.095, 0.065, 0.085);
-      body.position.y = 0.032;
-      const roof = new THREE.Mesh(cottageRoofGeo, villageRoofMat);
-      roof.rotation.y = Math.PI / 4;
-      roof.position.y = 0.092;
-      const win = new THREE.Mesh(unitBoxGeo, cottageGlowMat);
-      win.scale.set(0.055, 0.026, 0.092);
-      win.position.y = 0.035;
-      house.add(body, roof, win);
-      rtsDetail.add(house);
+      // Satellite village ring of pitched-roof cottages around the urban core
+      const villageOffsets: Array<[number, number, number]> = [
+        [-0.44, -0.32, 0.3],
+        [-0.50, 0.14, 1.1],
+        [-0.36, 0.44, 0.7],
+        [0.44, -0.34, -0.4],
+        [0.48, 0.10, 0.8],
+        [0.34, 0.45, -1.2],
+        [0.08, -0.48, 0.15],
+        [-0.12, 0.48, -0.6],
+      ];
+      for (const [vx, vz, yaw] of villageOffsets) {
+        const house = new THREE.Group();
+        house.position.set(vx * s, 0.01, vz * s);
+        house.rotation.y = yaw;
+        const body = new THREE.Mesh(unitBoxGeo, villageWallMat);
+        body.scale.set(0.095, 0.065, 0.085);
+        body.position.y = 0.032;
+        const roof = new THREE.Mesh(cottageRoofGeo, villageRoofMat);
+        roof.rotation.y = Math.PI / 4;
+        roof.position.y = 0.092;
+        const win = new THREE.Mesh(unitBoxGeo, cottageGlowMat);
+        win.scale.set(0.055, 0.026, 0.092);
+        win.position.y = 0.035;
+        house.add(body, roof, win);
+        rtsDetail.add(house);
+      }
+      g.add(rtsDetail);
     }
-    g.add(rtsDetail);
 
     if (isCapital) {
       const crownGeo = this.getSharedGeo('cityCrown', () => new THREE.OctahedronGeometry(0.085, 0));
@@ -5691,25 +5753,37 @@ export class WorldScene {
       const oid = el.dataset.oid;
       if (!oid) continue;
       const anchor = this.overlayAnchors.get(oid);
-      if (!anchor) continue;
-      const wx = anchor.troopRef ? anchor.troopRef.position.x : anchor.worldX;
-      const wz = anchor.troopRef ? anchor.troopRef.position.z : anchor.worldZ;
-      this.worldToScene(wx, anchor.worldY, wz, this.scratchGlobePos);
-      if (!this.isScenePointFrontFacing(this.scratchGlobePos)) {
-        el.style.visibility = 'hidden';
-        continue;
+      let vis = 'hidden';
+      let tx = '';
+      if (anchor) {
+        const wx = anchor.troopRef ? anchor.troopRef.position.x : anchor.worldX;
+        const wz = anchor.troopRef ? anchor.troopRef.position.z : anchor.worldZ;
+        this.worldToScene(wx, anchor.worldY, wz, this.scratchGlobePos);
+        if (this.isScenePointFrontFacing(this.scratchGlobePos)) {
+          this.scratchProjVec.copy(this.scratchGlobePos).project(this.camera);
+          if (this.scratchProjVec.z >= -1 && this.scratchProjVec.z <= 1) {
+            const sx = (this.scratchProjVec.x + 1) * 0.5 * this.viewportW;
+            const sy = (1 - this.scratchProjVec.y) * 0.5 * this.viewportH + anchor.offsetY;
+            vis = 'visible';
+            tx = anchor.isCenter
+              ? `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`
+              : `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, 0)`;
+          }
+        }
       }
-      this.scratchProjVec.copy(this.scratchGlobePos).project(this.camera);
-      if (this.scratchProjVec.z < -1 || this.scratchProjVec.z > 1) {
-        el.style.visibility = 'hidden';
-        continue;
+      const cached = this.domOverlayStyleCache.get(oid);
+      if (!cached || cached.vis !== vis) {
+        el.style.visibility = vis;
       }
-      const sx = (this.scratchProjVec.x + 1) * 0.5 * this.viewportW;
-      const sy = (1 - this.scratchProjVec.y) * 0.5 * this.viewportH + anchor.offsetY;
-      el.style.visibility = 'visible';
-      el.style.transform = anchor.isCenter
-        ? `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`
-        : `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, 0)`;
+      if (vis === 'visible' && (!cached || cached.tx !== tx)) {
+        el.style.transform = tx;
+      }
+      if (!cached) {
+        this.domOverlayStyleCache.set(oid, { vis, tx });
+      } else {
+        cached.vis = vis;
+        if (tx) cached.tx = tx;
+      }
     }
   }
 
@@ -5730,8 +5804,16 @@ export class WorldScene {
 
   private emitScreenOverlays(nowMs: number): void {
     if (!this.onOverlayUpdate) return;
-    if (nowMs - this.lastOverlayEmitMs < this.perf.overlayThrottleMs) return;
+    const zoomShifted =
+      Math.abs(this.camHeight - this.lastOverlayEmitHeight) > Math.max(0.7, this.camHeight * 0.055);
+    const panShifted =
+      Math.hypot(this.camTarget.x - this.lastOverlayEmitTargetX, this.camTarget.z - this.lastOverlayEmitTargetZ) >
+      Math.max(1.2, this.camHeight * 0.22);
+    if (!zoomShifted && !panShifted && nowMs - this.lastOverlayEmitMs < this.perf.overlayThrottleMs) return;
     this.lastOverlayEmitMs = nowMs;
+    this.lastOverlayEmitHeight = this.camHeight;
+    this.lastOverlayEmitTargetX = this.camTarget.x;
+    this.lastOverlayEmitTargetZ = this.camTarget.z;
 
     const w = this.viewportW;
     const h = this.viewportH;
@@ -5907,21 +5989,22 @@ export class WorldScene {
 
     // World Cities & National Capitals
     const cities: ProjectedCityLabel[] = [];
-    if (!this.isTitleMode && this.engine.hasPickedCountry && this.camHeight <= 64) {
+    if (!this.isTitleMode && this.engine.hasPickedCountry && this.camHeight <= 86) {
       for (let i = 0; i < this.engine.cities.length; i++) {
         const ct = this.engine.cities[i];
-        const showMajor = this.camHeight <= 34;
+        const isOwned = ct.countryId === this.engine.playerCountryId;
+        const showMajor = this.camHeight <= (isOwned ? 68 : 44);
         if (!ct.isCapital && !showMajor) continue;
         if (
           ct.isCapital &&
-          this.camHeight > 46 &&
-          ct.countryId !== this.engine.playerCountryId &&
+          this.camHeight > 60 &&
+          !isOwned &&
           ct.countryId !== this.engine.selectedCountryId &&
           ct.victoryPoints < 12
         ) {
           continue;
         }
-        const pt = this.projectWorldOverlayPoint(ct.position.x, 0.12, ct.position.z);
+        const pt = this.projectWorldOverlayPoint(ct.position.x, 0.05, ct.position.z);
         if (!pt) continue;
         if (pt.sx < 24 || pt.sx > w - 24 || pt.sy < 52 || pt.sy > h - 36) continue;
         cities.push({
@@ -5934,23 +6017,23 @@ export class WorldScene {
           x: pt.sx,
           y: pt.sy,
           worldX: ct.position.x,
-          worldY: 0.12,
+          worldY: 0.05,
           worldZ: ct.position.z,
         });
         this.overlayAnchors.set(`ct:${ct.id}`, {
           worldX: ct.position.x,
-          worldY: 0.12,
+          worldY: 0.05,
           worldZ: ct.position.z,
-          offsetY: -10,
+          offsetY: -6,
           isCenter: true,
         });
         if (cities.length >= 44) break;
       }
     }
 
-    // Strategic Facilities On-Map Icon Markers (Labs, Spaceports, Airbases, Nuclear Silos, Naval Dockyards on Water)
+    // Strategic Facilities On-Map Icon Markers (anchored flush to ground footprint so zero diagonal drift occurs while zooming)
     const facilities: ProjectedFacilityMarker[] = [];
-    if (!this.isTitleMode && this.engine.hasPickedCountry && this.camHeight <= 76) {
+    if (!this.isTitleMode && this.engine.hasPickedCountry && this.camHeight <= 118) {
       const fPlayerId = this.engine.playerCountryId;
       for (let i = 0; i < this.engine.buildings.length; i++) {
         const b = this.engine.buildings[i];
@@ -5967,7 +6050,7 @@ export class WorldScene {
         const isPlayer = b.ownerCountryId === fPlayerId;
         if (
           !isPlayer &&
-          this.camHeight > 54 &&
+          this.camHeight > 84 &&
           b.kind !== BuildKind.Silo &&
           b.kind !== BuildKind.Spaceport
         ) {
@@ -5982,8 +6065,8 @@ export class WorldScene {
         if (!visible) continue;
 
         let markerPos = b.position;
-        let markerY = 0.48;
-        let offsetY = -12;
+        let markerY = 0.08;
+        let offsetY = -4;
         if (b.kind === BuildKind.Dockyard) {
           let cachedWater = this.dockyardWaterPosCache.get(b.id);
           if (!cachedWater) {
@@ -5991,13 +6074,13 @@ export class WorldScene {
             this.dockyardWaterPosCache.set(b.id, cachedWater);
           }
           markerPos = cachedWater;
-          markerY = 0.14;
+          markerY = 0.06;
           offsetY = 0;
         }
 
         const pt = this.projectWorldOverlayPoint(markerPos.x, markerY, markerPos.z);
         if (!pt) continue;
-        if (pt.sx < 18 || pt.sx > w - 18 || pt.sy < 48 || pt.sy > h - 24) continue;
+        if (pt.sx < 14 || pt.sx > w - 14 || pt.sy < 44 || pt.sy > h - 20) continue;
         facilities.push({
           id: b.id,
           kind: b.kind,
@@ -6017,7 +6100,7 @@ export class WorldScene {
           offsetY,
           isCenter: true,
         });
-        if (facilities.length >= 84) break;
+        if (facilities.length >= 96) break;
       }
     }
 
@@ -6133,6 +6216,7 @@ export class WorldScene {
 
     if (this.selectionBox !== null || sig !== this.lastProjectedReactSig) {
       this.lastProjectedReactSig = sig;
+      this.domOverlayStyleCache.clear();
       this.onOverlayUpdate({
         battles,
         labels,
